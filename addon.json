@@ -1,0 +1,6 @@
+{
+  "title": "Metrostroi AI Traffic",
+  "type": "tool",
+  "tags": ["fun", "realism"],
+  "ignore": ["*.psd", "*.vcproj", "*.svn*"]
+}
