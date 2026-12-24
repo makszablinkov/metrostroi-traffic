@@ -190,34 +190,170 @@ end)
 -- Client-Side Smart LOD, Phantom Pneumatic Hiss Mute & Driver Eye Fix
 --------------------------------------------------------------------------------
 local SILENCED_AI_SOUNDS = {
-    "front_isolation", "rear_isolation", "parking_brake", "release",
+    "front_isolation", "rear_isolation", "parking_brake", "parking_brake_rel", "parking_brake_en",
+    "release", "release1", "release2",
     "rvtb_leak", "rvtb_leak_start", "rvtb_leak_end",
-    "valve_brake", "valve_brake_open", "emer_brake", "emer_brake_open",
-    "crane013_release", "crane013_brake", "crane013_brake2",
+    "valve_brake", "valve_brake_open", "valve_brake_l", "valve_brake_m", "valve_brake_h", "disconnect_valve",
+    "emer_brake", "emer_brake_open", "emer_brake2",
+    "crane013_release", "crane013_brake", "crane013_brake2", "crane013_brake_l",
+    "crane334_brake", "crane334_brake_reflection", "crane334_brake_slow",
+    "crane334_release", "crane334_release_2", "crane334_brake_low", "crane334_brake_high",
+    "crane334_brake_2", "crane334_brake_eq_low", "crane334_brake_eq_high",
+    "pneumo_disconnect1", "pneumo_disconnect2", "pneumo_TL_open", "pneumo_BL_disconnect", "pneumo_TL_disconnect",
+    "brake", "brake_f", "brake_b", "PN2end",
     "epk_brake", "pneumo_TL", "pneumo_BL", "rt2",
-    "ring_ppz", "ring_call",
+    "ring_ppz", "ring_call", "ring", "ring_old", "ars_ring",
+    "ring2", "ring3", "ring4", "ring5", "ring6",
 }
+local SILENCED_AI_SET = {}
+for _, sName in ipairs(SILENCED_AI_SOUNDS) do SILENCED_AI_SET[sName] = true end
 
-timer.Create("MetrostroiAITraffic_ClientLOD", 1.2, 0, function()
+-- Clientside C_BaseFlex drivers keyed by EntIndex (NEVER by Entity userdata, which breaks cleanup when NULL!)
+local ClientDrivers = {} -- [entIndex] = { head = Entity, cs = ClientsideModel, localPos = Vector, mdl = string }
+
+local function PoseDriverArms(cs)
+    -- Lower arms so hands rest naturally near controller/lap instead of clipping through the ARS panel
+    local boneTweaks = {
+        ["ValveBiped.Bip01_L_UpperArm"] = Angle(-10, 22, -18),
+        ["ValveBiped.Bip01_R_UpperArm"] = Angle(10, 22, 18),
+        ["ValveBiped.Bip01_L_Forearm"]  = Angle(0, -18, 0),
+        ["ValveBiped.Bip01_R_Forearm"]  = Angle(0, -18, 0),
+        ["ValveBiped.Bip01_Head1"]      = Angle(0, -4, 0),
+    }
+    for bName, ang in pairs(boneTweaks) do
+        local bId = cs:LookupBone(bName)
+        if bId and bId >= 0 then
+            cs:ManipulateBoneAngles(bId, ang)
+        end
+    end
+end
+
+local function RemoveClientDriver(idx)
+    local rec = ClientDrivers[idx]
+    if rec then
+        if IsValid(rec.cs) then rec.cs:Remove() end
+        ClientDrivers[idx] = nil
+    end
+end
+
+local function EnsureClientDriver(head)
+    if not IsValid(head) or head:IsDormant() then return end
+    local mdl = head:GetNW2String("AIDriverModel", "")
+    if mdl == "" then return end
+    local idx = head:EntIndex()
+    if idx <= 0 then return end
+
+    local rec = ClientDrivers[idx]
+    if rec and rec.head == head and IsValid(rec.cs) and rec.mdl == mdl then return end
+    RemoveClientDriver(idx)
+
+    local cs = ClientsideModel(mdl, RENDERGROUP_OPAQUE)
+    if not IsValid(cs) then return end
+    local seq = cs:LookupSequence("sit_rollercoaster")
+    if not seq or seq < 0 then seq = cs:LookupSequence("drive_jeep") end
+    if not seq or seq < 0 then seq = cs:LookupSequence("idle_all_01") end
+    if seq and seq >= 0 then
+        cs:ResetSequence(seq)
+        cs:SetCycle(0.5)
+    end
+    PoseDriverArms(cs)
+    ClientDrivers[idx] = {
+        head = head,
+        cs = cs,
+        mdl = mdl,
+        localPos = head:GetNW2Vector("AIDriverLocalPos", Vector(0, 0, 0)),
+    }
+end
+
+hook.Add("EntityRemoved", "MetrostroiAITraffic_CleanupDriver", function(ent)
+    if not IsValid(ent) then return end
+    RemoveClientDriver(ent:EntIndex())
+end)
+
+hook.Add("PreDrawOpaqueRenderables", "MetrostroiAITraffic_UpdateDrivers", function()
+    local lp = LocalPlayer()
+    if not IsValid(lp) then return end
+    local lpPos = lp:GetPos()
+    for idx, rec in pairs(ClientDrivers) do
+        local head = rec.head
+        if not IsValid(head) or head:IsDormant() or head:GetNW2String("AIDriverModel", "") == "" then
+            RemoveClientDriver(idx)
+        elseif IsValid(rec.cs) then
+            local cs = rec.cs
+            if head:GetPos():DistToSqr(lpPos) > (3500 * 3500) then
+                cs:SetNoDraw(true)
+            else
+                cs:SetNoDraw(false)
+                local wPos = head:LocalToWorld(rec.localPos)
+                local wAng = head:GetAngles()
+                cs:SetPos(wPos)
+                cs:SetAngles(wAng)
+                -- Live per-frame EyeTarget in world space so eyes ALWAYS look straight down the tunnel!
+                if cs.SetEyeTarget then
+                    local attId = cs:LookupAttachment("eyes")
+                    local att = attId and attId > 0 and cs:GetAttachment(attId)
+                    if att then
+                        cs:SetEyeTarget(att.Pos + wAng:Forward() * 400)
+                    else
+                        cs:SetEyeTarget(wPos + wAng:Forward() * 400 + Vector(0, 0, 42))
+                    end
+                end
+            end
+        else
+            ClientDrivers[idx] = nil
+        end
+    end
+end)
+
+timer.Create("MetrostroiAITraffic_ClientLOD", 1.0, 0, function()
     local lp = LocalPlayer()
     if not IsValid(lp) then return end
     for _, ent in ipairs(ents.GetAll()) do
         if not IsValid(ent) then continue end
 
-        -- Fix white/rolled-up HL2 eyes on seated AI drivers (use exact "eyes" attachment height!)
-        if ent:GetNW2Bool("IsAIDriver", false) and ent.SetEyeTarget then
-            local attId = ent:LookupAttachment("eyes")
-            local att = attId and attId > 0 and ent:GetAttachment(attId)
-            if att then
-                ent:SetEyeTarget(att.Pos + ent:GetForward() * 300)
-            else
-                ent:SetEyeTarget(ent:LocalToWorld(Vector(300, 0, 42)))
-            end
+        -- Spawn/maintain clientside C_BaseFlex driver on AI lead wagons
+        if ent:GetNW2String("AIDriverModel", "") ~= "" then
+            EnsureClientDriver(ent)
         end
 
-        -- Smart LOD + mute phantom pneumatic/EPK air hisses on AI wagons
+        -- Smart LOD + intercept SetSoundState AND PlayOnce directly so phantom crane/EPK/valve/underfloor air hisses can NEVER play!
         if not ent._AITrafficClientLOD and ent:GetNW2Bool("IsAITraffic", false) and ent.Think then
             ent._AITrafficClientLOD = true
+            if ent.SetSoundState then
+                local origSetSoundState = ent.SetSoundState
+                ent.SetSoundState = function(self, name, volume, pitch, ...)
+                    if SILENCED_AI_SET[name] then
+                        return origSetSoundState(self, name, 0, pitch or 1, ...)
+                    end
+                    return origSetSoundState(self, name, volume, pitch, ...)
+                end
+                -- Immediately kill any already-playing phantom hiss channels (both single and triple-looped!)
+                for _, sName in ipairs(SILENCED_AI_SOUNDS) do
+                    origSetSoundState(ent, sName, 0, 1)
+                    if istable(ent.Sounds) then
+                        local ch = ent.Sounds[sName]
+                        if type(ch) == "IGModAudioChannel" and IsValid(ch) then
+                            ch:SetVolume(0)
+                            ch:Pause()
+                        end
+                        if istable(ent.Sounds.loop) and istable(ent.Sounds.loop[sName]) then
+                            for _, part in ipairs(ent.Sounds.loop[sName]) do
+                                if istable(part) and IsValid(part.sound) then
+                                    part.sound:SetVolume(0)
+                                    part.sound:Pause()
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if ent.PlayOnce then
+                local origPlayOnce = ent.PlayOnce
+                ent.PlayOnce = function(self, soundid, ...)
+                    if SILENCED_AI_SET[soundid] then return end
+                    return origPlayOnce(self, soundid, ...)
+                end
+            end
             local origClThink = ent.Think
             ent._aiNextClThink = 0
             ent.Think = function(self, ...)
@@ -232,13 +368,7 @@ timer.Create("MetrostroiAITraffic_ClientLOD", 1.2, 0, function()
                     end
                     self._aiNextClThink = now + step
                 end
-                local ret = origClThink(self, ...)
-                if self.SetSoundState then
-                    for i = 1, #SILENCED_AI_SOUNDS do
-                        self:SetSoundState(SILENCED_AI_SOUNDS[i], 0, 1)
-                    end
-                end
-                return ret
+                return origClThink(self, ...)
             end
         end
     end

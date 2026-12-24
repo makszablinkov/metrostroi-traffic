@@ -189,7 +189,13 @@ local function SetupRealTrainSystems(train)
                         self._aiNextFarThink = now + 0.15
                     end
 
+                    -- Feed real bogey speed into wagon before origThink (IgnoreEngine=true skips native copy!)
+                    local liveKMH = (tr.speed or 0) * 3.6
+                    self.Speed = liveKMH
+                    self.SpeedSign = (liveKMH > 0.2) and 1 or 0
+
                     local ret = origThink(self, ...)
+                    self:SetPackedRatio("Speed", math.Clamp(liveKMH / 100, 0, 1))
 
                     -- Live cab voltmeters & silence ALL phantom pneumatic/EPK/valve air hisses
                     self:SetPackedRatio("LV", 78 / 150)
@@ -289,24 +295,44 @@ local function SetupRealTrainSystems(train)
                 w:TriggerInput("KDLKSet", 0)
                 w:TriggerInput("KDPKSet", 0)
                 if idx == 1 then
-                    w:TriggerInput("KVWrenchKV", 1)
-                    timer.Simple(0.5, function()
-                        if IsValid(w) then
-                            w:TriggerInput("KVReverserUp", 1)
-                            if w.KV then w.KV:TriggerInput("ReverserSet", 1) end
-                        end
-                    end)
+                    w.KVWrenchMode = 1
+                    if w.KV then
+                        w.KV:TriggerInput("Enabled", 1)
+                        w.KV:TriggerInput("ReverserSet", 1)
+                    end
                     w:TriggerInput("ARSSet", 1)
                     w:TriggerInput("ALSSet", 1)
+                    w:TriggerInput("RC1Set", 1)
+                    w:TriggerInput("EPKSet", 1)
+                    w:TriggerInput("DriverValveBLDisconnectSet", 1)
+                    w:TriggerInput("DriverValveTLDisconnectSet", 1)
+                    w:TriggerInput("PneumaticBrakeSet", 2)
+                    w:TriggerInput("VozvratRPSet", 1)
                     w:TriggerInput("R_UNchSet", 1)
                     w:TriggerInput("R_ZSSet", 1)
                     w:TriggerInput("R_GSet", 1)
                     w:TriggerInput("R_RadioSet", 1)
+                    w:TriggerInput("R_VPRSet", 1)
+                    w:TriggerInput("R_ASNPOnSet", 1)
                     w:TriggerInput("VUSSet", 1)
                     w:TriggerInput("V_1Set", 1)
                     w:TriggerInput("V_2Set", 1)
                     w:TriggerInput("RedLightRightSet", 0)
                     w:TriggerInput("RedLightLeftSet", 0)
+                    timer.Simple(0.8, function()
+                        if IsValid(w) then
+                            w.KVWrenchMode = 1
+                            if w.KV then
+                                w.KV:TriggerInput("Enabled", 1)
+                                w.KV:TriggerInput("ReverserSet", 1)
+                            end
+                            w:TriggerInput("EPKSet", 1)
+                            w:TriggerInput("DriverValveBLDisconnectSet", 1)
+                            w:TriggerInput("DriverValveTLDisconnectSet", 1)
+                            w:TriggerInput("PneumaticBrakeSet", 2)
+                            w:TriggerInput("VozvratRPSet", 0)
+                        end
+                    end)
                 elseif idx == #train.wagons then
                     w:TriggerInput("RedLightRightSet", 1)
                     w:TriggerInput("RedLightLeftSet", 1)
@@ -323,10 +349,21 @@ local function SetupRealTrainSystems(train)
                 w.Think = function(self, ...)
                     local tr = self.AITrainRef
                     if tr and not tr.removed then
+                        -- Auto-detect 1/5 vs 2/6 ALS frequency system on ANY map!
+                        if isLead and self.ALSCoil and self.ALSFreq then
+                            if (self.ALSCoil.F6 or 0) > 0 and self.ALSFreq.Value == 0 then
+                                self:TriggerInput("ALSFreqSet", 1)
+                            end
+                        end
                         if self.Pneumatic then
                             if (self.Pneumatic.TrainLinePressure or 0) < 6.5 then
-                                self.Pneumatic.TrainLinePressure = 7.5
+                                self.Pneumatic.TrainLinePressure = 7.8
                             end
+                            -- Keep BrakeLinePressure healthy and prevent internal Pneumatic valve from venting/hissing forever!
+                            if (self.Pneumatic.BrakeLinePressure or 0) < 4.8 then
+                                self.Pneumatic.BrakeLinePressure = 5.2
+                            end
+                            self.Pneumatic.BrakeCylinderPressure = 0
                             -- Direct per-wagon 3D platform-side door drive for 81-717/714 (100% reliable on head, middle & flipped tail!)
                             local wLeft, wRight = false, false
                             if (tr.doorsWantLeft or tr.doorsWantRight) and tr.currentStation and IsValid(tr.currentStation.ent) then
@@ -348,6 +385,9 @@ local function SetupRealTrainSystems(train)
                                 if self.VDZ  then self.VDZ:TriggerInput("Set", 1) end
                             end
                         end
+                        local liveKMH = (tr.speed or 0) * 3.6
+                        self.Speed = liveKMH
+                        self.SpeedSign = (liveKMH > 0.2) and 1 or 0
                         if tr.isNearPlayer == false then
                             local now = CurTime()
                             if now < (self._aiNextFarThink or 0) then
@@ -359,6 +399,19 @@ local function SetupRealTrainSystems(train)
                     end
                     local ret = origThink(self, ...)
                     if tr and not tr.removed then
+                        local liveKMH = (tr.speed or 0) * 3.6
+                        self:SetPackedRatio("Speed", math.Clamp(liveKMH / 100, 0, 1))
+                        -- Keep pneumatic/EPK/crane air hisses 100% silent on Nomernoy too
+                        self:SetPackedRatio("BrakeCylinderPressure_dPdT", 0)
+                        self:SetPackedRatio("BrakeLinePressure_dPdT", 0)
+                        self:SetPackedRatio("TrainLinePressure_dPdT", 0)
+                        self:SetPackedRatio("ReservoirPressure_dPdT", 0)
+                        self:SetPackedRatio("Crane_dPdT", 0)
+                        self:SetPackedRatio("EmergencyValveEPK_dPdT", 0)
+                        self:SetPackedRatio("EmergencyBrakeValve_dPdT", 0)
+                        self:SetPackedRatio("EmergencyValve_dPdT", 0)
+                        self:SetPackedRatio("FrontLeak", 0)
+                        self:SetPackedRatio("RearLeak", 0)
                         local isNear = (tr.isNearPlayer ~= false)
                         if isLead then
                             local hlOn = isNear and (not tr.headlightsBlinkOff)
@@ -382,30 +435,118 @@ local function SetupRealTrainSystems(train)
         end
     end
 
-    -- Spawn seated subway driver inside head DriverSeat
+    -- Apply traffic route number (00 -> train.id) on cab route plates & configure ASNP announcer
+    local routeNum = (tonumber(train.id) or 1) % 100
+    for idx, w in ipairs(train.wagons) do
+        if IsValid(w) and (idx == 1 or idx == #train.wagons) then
+            if w.RouteNumber then
+                local maxDigits = w.RouteNumber.Max or 2
+                local rnStr = (maxDigits == 2) and string.format("%02d0", routeNum) or string.format("%03d", routeNum)
+                w.RouteNumber.RouteNumber = rnStr
+                w:SetNW2String("RouteNumber", rnStr)
+            end
+        end
+    end
+
+    timer.Simple(1.5, function()
+        if not train or train.removed then return end
+        local lead = train.wagons and train.wagons[1]
+        if not IsValid(lead) or not lead.ASNP then return end
+        local asnp = lead.ASNP
+        local ann = lead:GetNW2Int("Announcer", 1)
+        local stbl = Metrostroi.ASNPSetup and Metrostroi.ASNPSetup[ann]
+        if not stbl or not stbl[1] then return end
+
+        local route = train.route
+        local rStations = route and route.stations or {}
+        local firstId = rStations[1] and rStations[1].stationIndex
+        local lastId = rStations[#rStations] and rStations[#rStations].stationIndex
+
+        local lineIdx = 1
+        local firstIdx, lastIdx
+        for li, ltbl in ipairs(stbl) do
+            if type(ltbl) == "table" then
+                local fI, lI
+                for si, sEntry in ipairs(ltbl) do
+                    if type(sEntry) == "table" then
+                        if firstId and sEntry[1] == firstId then fI = si end
+                        if lastId and sEntry[1] == lastId then lI = si end
+                    end
+                end
+                if fI and lI then
+                    lineIdx, firstIdx, lastIdx = li, fI, lI
+                    break
+                end
+            end
+        end
+
+        local ltbl = stbl[lineIdx]
+        if type(ltbl) ~= "table" or #ltbl == 0 then return end
+        firstIdx = firstIdx or 1
+        lastIdx = lastIdx or #ltbl
+
+        local pathBool = false
+        if firstIdx > lastIdx then
+            pathBool = true
+            firstIdx, lastIdx = lastIdx, firstIdx
+        end
+
+        local curIdx = pathBool and lastIdx or firstIdx
+        local bestDist = 1e9
+        for _, st in ipairs(rStations) do
+            local d = math.abs((st.stopX or 0) - (train.x or 0))
+            if d < bestDist then
+                bestDist = d
+                for si, sEntry in ipairs(ltbl) do
+                    if type(sEntry) == "table" and sEntry[1] == st.stationIndex then
+                        curIdx = si
+                        break
+                    end
+                end
+            end
+        end
+
+        asnp.Line = lineIdx
+        asnp.Path = pathBool
+        asnp.FirstStation = firstIdx
+        asnp.LastStation = lastIdx
+        asnp.Station = curIdx
+        asnp.Arrived = true
+        asnp.RouteNumber = routeNum
+        asnp.State = 7
+        asnp.StopMessage = false
+        pcall(function() asnp:UpdateBoards() end)
+        pcall(function() asnp:SyncASNP() end)
+    end)
+
+    -- Mark lead head for clientside C_BaseFlex seated driver (real working eyes + poseable arms + 0 server entity overhead!)
     if IsValid(head) and IsValid(head.DriverSeat) then
         local drvMdl = MT.DriverModels[math.random(1, #MT.DriverModels)]
         if not file.Exists(drvMdl, "GAME") then
             drvMdl = MT.FallbackDriverModel
         end
-        local drv = ents.Create("prop_dynamic")
-        if IsValid(drv) then
-            drv:SetModel(drvMdl)
-            drv:SetPos(head.DriverSeat:LocalToWorld(Vector(0, 0, 4)))
-            drv:SetAngles(head:LocalToWorldAngles(Angle(0, 0, 0)))
-            drv:SetParent(head)
-            drv:SetSolid(SOLID_NONE)
-            drv:Spawn()
-            local seq = drv:LookupSequence("sit_rollercoaster")
-            if not seq or seq < 0 then seq = drv:LookupSequence("drive_jeep") end
-            if not seq or seq < 0 then seq = drv:LookupSequence("idle_all_01") end
-            if seq and seq >= 0 then
-                drv:ResetSequence(seq)
-                drv:SetCycle(0.5)
-            end
-            -- Mark for client-side SetEyeTarget (SetEyeTarget is clientside-only in GMod!)
-            drv:SetNW2Bool("IsAIDriver", true)
-            train.driverEnt = drv
+        local localSeatPos = head:WorldToLocal(head.DriverSeat:LocalToWorld(Vector(-3, 0, 1)))
+        head:SetNW2String("AIDriverModel", drvMdl)
+        head:SetNW2Vector("AIDriverLocalPos", localSeatPos)
+    end
+end
+
+local function SyncTrainASNPStation(train, station, arrived)
+    if not train or not station or not train.wagons then return end
+    local lead = train.wagons[1]
+    if not IsValid(lead) or not lead.ASNP then return end
+    local asnp = lead.ASNP
+    if asnp.State ~= 7 then return end
+    local ann = lead:GetNW2Int("Announcer", 1)
+    local ltbl = Metrostroi.ASNPSetup and Metrostroi.ASNPSetup[ann] and Metrostroi.ASNPSetup[ann][asnp.Line or 1]
+    if type(ltbl) ~= "table" then return end
+    for si, sEntry in ipairs(ltbl) do
+        if type(sEntry) == "table" and sEntry[1] == station.stationIndex then
+            asnp.Station = si
+            asnp.Arrived = arrived and true or false
+            pcall(function() asnp:UpdateBoards() end)
+            pcall(function() asnp:SyncASNP() end)
+            break
         end
     end
 end
@@ -555,9 +696,8 @@ local function PlayTrainHorn(train, duration)
 end
 
 local function PlayPneumaticRelease(train)
-    local head = train.wagons[1]
-    if not IsValid(head) then return end
-    head:EmitSound("subway_trains/common/pneumatic/release_2.wav", 74, math.random(96, 104), 0.55, CHAN_AUTO)
+    -- Disabled: subway_trains/common/pneumatic/release_2.wav contains an embedded WAV 'cue ' loop marker,
+    -- so Entity:EmitSound() loops it infinitely in Source Engine even after the train is removed.
 end
 
 local function FlashHeadlightsGreeting(train)
@@ -672,8 +812,8 @@ function MT.SpawnRealTrain(routeIdx, startX)
         end
 
         if i == 1 then
-            -- Subtract 130 because gmod_subway_base/765_base adds +140 Z inside Initialize()!
-            ent:SetPos(pos - Vector(0, 0, 130))
+            -- Spawn slightly ABOVE track centerline so RerailTrain's downward trace ALWAYS hits rail tops cleanly on EVERY map!
+            ent:SetPos(pos + Vector(0, 0, 10))
             ent:SetAngles(headAng)
             ent:Spawn()
             ent:Activate()
@@ -686,7 +826,7 @@ function MT.SpawnRealTrain(routeIdx, startX)
             -- Pre-position roughly behind previous car before Spawn() so colliders never overlap on tick 0
             local approxX = math.Clamp(startX - route.dir * (i - 1) * 19.2, 20, route.length - 20)
             local approxPos = Metrostroi.GetTrackPosition(route.path, approxX) or (pos - travelDir * ((i - 1) * 1000))
-            ent:SetPos(approxPos - Vector(0, 0, 130))
+            ent:SetPos(approxPos + Vector(0, 0, 10))
             ent:SetAngles(lastEnt:LocalToWorldAngles(Angle(0, rot ~= lastRot and 180 or 0, 0)))
             ent:Spawn()
             ent:Activate()
@@ -759,8 +899,8 @@ function MT.SpawnRealTrain(routeIdx, startX)
         local bogeys = { ent.FrontBogey, ent.RearBogey }
         for _, b in ipairs(bogeys) do
             if IsValid(b) then
-                b.MotorForce = 45000
-                b.PneumaticBrakeForce = 55000
+                b.MotorForce = 14000
+                b.PneumaticBrakeForce = 45000
                 b.DisableParking = true
                 b.ParkingBrakePressure = 0
                 b.BrakeCylinderPressure = 3.5
@@ -773,8 +913,8 @@ function MT.SpawnRealTrain(routeIdx, startX)
         lastRot = rot
     end
 
-    -- Start gentle coupling nudge right after RerailTrain's 1.0s solid-reset unfreezes physics
-    timer.Simple(1.2, function()
+    -- Very gentle coupling nudge right after RerailTrain's 1.0s solid-reset unfreezes physics (never rams cars off rails!)
+    timer.Simple(1.25, function()
         local lead = wagons[1]
         if not IsValid(lead) then return end
         local fwd = lead:GetAngles():Forward()
@@ -787,7 +927,7 @@ function MT.SpawnRealTrain(routeIdx, startX)
                     b.ParkingBrakePressure = 0
                     b.BrakeCylinderPressure = 0
                     b.Reversed = (b:GetAngles():Forward():Dot(fwd) > 0)
-                    b.MotorPower = 0.65
+                    b.MotorPower = 0.22
                 end
             end
         end
@@ -851,7 +991,12 @@ local function ApplyBogeyDrive(train, targetMS, emergencyBrake)
     elseif targetMS <= 0.1 and curMS < 0.6 then
         -- Hold firmly once nearly stopped (no squeal at 0 km/h)
         motorPower = 0
-        brakeCyl = 2.4
+        brakeCyl = 2.0
+        train.accelRamp = 0
+    elseif targetMS <= 0.1 then
+        -- Smooth progressive final stop (no violent emergency slam!)
+        motorPower = 0
+        brakeCyl = math.Clamp(curMS * 0.45, 0.8, 1.85)
         train.accelRamp = 0
     elseif err > 0.35 then
         -- Smooth, realistic Moscow Metro acceleration (~1.0 m/s²), with gentle breakaway torque from standstill
@@ -861,9 +1006,10 @@ local function ApplyBogeyDrive(train, targetMS, emergencyBrake)
         motorPower = rawPower * (0.40 + 0.60 * train.accelRamp)
         brakeCyl = 0
     elseif err < -0.25 then
-        -- Silent electrodynamic service braking: keep brakeCyl <= 0.86 (strictly below Metrostroi's 0.90 squeal threshold!)
+        -- Smooth electrodynamic braking at speed; stronger proportional final-stop braking near stations/signals so 6-car trains NEVER overshoot!
         motorPower = 0
-        brakeCyl = math.Clamp((-err) * 0.32, 0.35, 0.86)
+        local maxCyl = (targetMS < 4.0) and 2.1 or 0.95
+        brakeCyl = math.Clamp((-err) * 0.45, 0.35, maxCyl)
         train.accelRamp = 0
     else
         motorPower = 0.04
@@ -890,14 +1036,20 @@ local function ApplyBogeyDrive(train, targetMS, emergencyBrake)
     elseif motorPower >= 0.12 then
         desiredKV = 3 -- X1
     end
-    if train.lastKVPos ~= desiredKV then
+    if train.lastKVPos ~= desiredKV and CurTime() >= (train.nextKVChange or 0) then
         train.lastKVPos = desiredKV
+        train.nextKVChange = CurTime() + 0.75
         pcall(function()
             if train.kind == "chura" then
                 lead:TriggerInput("KV765Set" .. desiredKV, 1)
             else
                 local map717 = { 3, 2, 1, 0, -1, -2, -3 }
-                lead:TriggerInput("KVSet", map717[desiredKV] or 0)
+                local kvTarget = map717[desiredKV] or 0
+                if lead.KV then
+                    lead.KV:TriggerInput("ControllerSet", kvTarget)
+                else
+                    lead:TriggerInput("KVSet", kvTarget)
+                end
             end
         end)
     end
@@ -912,9 +1064,11 @@ local function ApplyBogeyDrive(train, targetMS, emergencyBrake)
     train.smoothAsyncCurr  = Lerp(0.45, train.smoothAsyncCurr or 0, tgtCurr)
 
     -- Automatically compensate bogey force for server tickrate (66 tick = 1x, 33 tick = 2x, 22 tick = 3x!)
+    -- Nomernoy (81-717/714) has lighter bogeys than Chura, so cap force slightly gentler to prevent curve derailments!
     local tickScale = math.Clamp(engine.TickInterval() * 66, 1.0, 3.5)
-    local mForce = 26000 * tickScale
-    local bForce = 145000 * math.min(tickScale, 2.2)
+    local isChura = (train.kind == "chura")
+    local mForce = isChura and (26000 * tickScale) or (19500 * math.min(tickScale, 2.5))
+    local bForce = isChura and (145000 * math.min(tickScale, 2.2)) or (95000 * math.min(tickScale, 1.8))
 
     for i = 1, #train.wagons do
         local w = train.wagons[i]
@@ -930,6 +1084,10 @@ local function ApplyBogeyDrive(train, targetMS, emergencyBrake)
             fb.Reversed = (fb:GetAngles():Forward():Dot(travelFwd) > 0)
             fb.MotorPower = motorPower
             fb.BrakeCylinderPressure = brakeCyl
+            if motorPower > 0.1 and curMS < 1.0 then
+                local phys = fb:GetPhysicsObject()
+                if IsValid(phys) and phys:IsAsleep() then phys:Wake() end
+            end
         end
         if IsValid(rb) then
             rb.MotorForce = mForce
@@ -940,9 +1098,37 @@ local function ApplyBogeyDrive(train, targetMS, emergencyBrake)
             rb.Reversed = (rb:GetAngles():Forward():Dot(travelFwd) > 0)
             rb.MotorPower = motorPower
             rb.BrakeCylinderPressure = brakeCyl
+            if motorPower > 0.1 and curMS < 1.0 then
+                local phys = rb:GetPhysicsObject()
+                if IsValid(phys) and phys:IsAsleep() then phys:Wake() end
+            end
         end
     end
 end
+
+local function IsTrainDerailed(train)
+    if not train or not train.wagons then return false end
+    for _, w in ipairs(train.wagons) do
+        if IsValid(w) then
+            local ang = w:GetAngles()
+            if math.abs(ang.r) > 16 or math.abs(ang.p) > 18 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local lastDerailAnnounce = 0
+
+-- Prevent players from sitting on top of the AI driver in DriverSeat
+hook.Add("CanPlayerEnterVehicle", "MetrostroiAITraffic_BlockDriverSeat", function(ply, veh)
+    if not IsValid(veh) then return end
+    local parent = veh:GetParent()
+    if IsValid(parent) and parent.IsAITraffic and parent.DriverSeat == veh then
+        return false
+    end
+end)
 
 function MT.ThinkRealTrains()
     if #MT.RealTrains == 0 then return end
@@ -994,6 +1180,57 @@ function MT.ThinkRealTrains()
             MT.BroadcastDispatcher(string.format("Состав №%d — неисправность устранена, возобновляет движение.", train.id), false)
         end
 
+        -- Hybrid derailment protection: stop immediately if any car tilts off rails!
+        if train.state == "derailed" then
+            ApplyBogeyDrive(train, 0, true)
+            if now >= (train.stateTimer or 0) then
+                local rIdx = train.routeIndex
+                local r = train.route
+                local rawX = (r.dir == 1) and (r.minX + 160) or (r.maxX - 160)
+                local sx = MT.FindSafeStraightSpawnX and MT.FindSafeStraightSpawnX(r, rawX, #train.wagons) or rawX
+                MT.RemoveRealTrain(train)
+                table.remove(MT.RealTrains, idx)
+                MT.SpawnRealTrain(rIdx, sx)
+            end
+            continue
+        elseif train.state ~= "coupling" then
+            if IsTrainDerailed(train) then
+                train.derailSince = train.derailSince or now
+                if (now - train.derailSince) >= 1.5 then
+                    ApplyBogeyDrive(train, 0, true)
+                    local playerNear = false
+                    for _, ply in ipairs(player.GetAll()) do
+                        if IsValid(ply) and ply:GetPos():DistToSqr(head:GetPos()) < (3400 * 3400) then
+                            playerNear = true
+                            break
+                        end
+                    end
+                    if playerNear then
+                        train.state = "derailed"
+                        train.stateTimer = now + 15
+                        if now - lastDerailAnnounce > 180 then
+                            lastDerailAnnounce = now
+                            MT.BroadcastDispatcher(string.format(
+                                "Внимание! Сход подвижного состава №%d, применено экстренное торможение. Убираем состав с линии.",
+                                train.id
+                            ), true)
+                        end
+                    else
+                        -- Far from players: silently remove & respawn fresh train on straight starting track
+                        local rIdx = train.routeIndex
+                        local r = train.route
+                        local sx = (r.dir == 1) and (r.minX + 120) or (r.maxX - 120)
+                        MT.RemoveRealTrain(train)
+                        table.remove(MT.RealTrains, idx)
+                        MT.SpawnRealTrain(rIdx, sx)
+                    end
+                    continue
+                end
+            else
+                train.derailSince = nil
+            end
+        end
+
         if train.state == "coupling" then
             if now >= train.stateTimer then
                 ApplyBogeyDrive(train, 0, false)
@@ -1004,12 +1241,12 @@ function MT.ThinkRealTrains()
             ApplyBogeyDrive(train, 0, true)
 
         elseif train.state == "stopping_at_station" then
-            -- Hold service brake until completely stopped (speed < 0.25 m/s), then pause 0.6s & open doors
+            -- Smooth progressive service stop right at the stop marker (no violent emergency slam!)
             ApplyBogeyDrive(train, 0, false)
-            if train.speed < 0.25 or now >= train.stateTimer then
+            if train.speed < 0.15 or now >= train.stateTimer then
                 PlayPneumaticRelease(train)
                 train.state = "stopped_opening"
-                train.stateTimer = now + 0.6
+                train.stateTimer = now + 0.65
             end
 
         elseif train.state == "stopped_opening" then
@@ -1038,6 +1275,7 @@ function MT.ThinkRealTrains()
             if train.incidentType == MT.INCIDENT_NONE and now >= train.stateTimer then
                 -- Stage 1 of departure: play ASNP "Осторожно, двери закрываются!" ~2.5s BEFORE closing doors!
                 if MT.PlayStationAnnouncement and train.currentStation and now >= (train.nextAnnounceTime or 0) then
+                    SyncTrainASNPStation(train, train.currentStation, false)
                     train.nextAnnounceTime = now + 8.5
                     MT.PlayStationAnnouncement(train, train.currentStation, true)
                 end
@@ -1088,6 +1326,7 @@ function MT.ThinkRealTrains()
             ApplyBogeyDrive(train, 0, false)
             if now >= train.stateTimer then
                 if MT.PlayStationAnnouncement and train.currentStation and now >= (train.nextAnnounceTime or 0) then
+                    SyncTrainASNPStation(train, train.currentStation, false)
                     train.nextAnnounceTime = now + 8.5
                     MT.PlayStationAnnouncement(train, train.currentStation, true)
                 end
@@ -1119,7 +1358,8 @@ function MT.ThinkRealTrains()
                 -- Respawn cleanly on the opposite track terminal
                 local nextRoute = (#MT.Routes >= 2) and ((train.routeIndex == 1) and 2 or 1) or 1
                 local nr = MT.Routes[nextRoute]
-                local sx = (nr.dir == 1) and (nr.minX + 110) or (nr.maxX - 110)
+                local rawX = (nr.dir == 1) and (nr.minX + 160) or (nr.maxX - 160)
+                local sx = MT.FindSafeStraightSpawnX and MT.FindSafeStraightSpawnX(nr, rawX, #train.wagons) or rawX
                 MT.RemoveRealTrain(train)
                 table.remove(MT.RealTrains, idx)
                 MT.SpawnRealTrain(nextRoute, sx)
@@ -1141,22 +1381,73 @@ function MT.ThinkRealTrains()
                 targetMS = math.min(targetMS, math.sqrt(2 * 0.75 * safeGap))
             end
 
-            -- Physical red light signal (semaphore) ahead: smooth braking to stop ~9m before the red signal!
-            local redDist, redName, redInvation = MT.GetNextRedSignal(train)
+            -- Physical red light signal (semaphore) ahead: smooth braking to stop ~6-7m BEFORE the red signal
+            -- (train.x is the center of the lead car, nose protrudes ~9.5m ahead -> stop train.x at 17m!)
+            local redDist, redName, redInvation, redSig = MT.GetNextRedSignal(train)
             local stoppingForRed = false
             train.waitingRedSignal = nil
             if redDist then
                 if redInvation then
                     -- Permissive blinking white signal (ПС): pass cautiously at <= 20 km/h
                     targetMS = math.min(targetMS, 20 / 3.6)
-                elseif redDist <= 10.5 then
+                    train.redWaitStart = nil
+                elseif redDist <= 17.0 then
                     targetMS = 0
                     stoppingForRed = true
                     train.waitingRedSignal = redName
                 else
-                    local redTarget = math.sqrt(2 * 0.55 * math.max(0, redDist - 8.5))
+                    local redTarget = math.sqrt(2 * 0.58 * math.max(0, redDist - 15.5))
                     targetMS = math.min(targetMS, redTarget)
-                    if redDist < 22 then train.waitingRedSignal = redName end
+                    if redDist < 28 then train.waitingRedSignal = redName end
+                end
+            else
+                train.redWaitStart = nil
+            end
+
+            -- AI driver calls the dispatcher on the radio if held at a red signal for >12 seconds!
+            if stoppingForRed and train.speed < 0.6 and IsValid(redSig) then
+                train.redWaitStart = train.redWaitStart or now
+                if (now - train.redWaitStart) >= 12 and now >= (train.nextDispCall or 0) then
+                    train.nextDispCall = now + 35
+                    if safeGap > 120 then
+                        -- Track ahead is clear: dispatcher throws switches & opens the route (or grants permissive if still locked)
+                        redSig.Close = false
+                        local bestRoute = nil
+                        if istable(redSig.Routes) then
+                            for k, r in ipairs(redSig.Routes) do
+                                if r.NextSignal and r.NextSignal ~= "" and r.NextSignal ~= "X" then
+                                    bestRoute = k
+                                    break
+                                end
+                            end
+                        end
+                        if bestRoute and redSig.OpenRoute then
+                            pcall(function() redSig:OpenRoute(bestRoute) end)
+                        end
+                        MT.BroadcastDispatcher(string.format(
+                            "Состав номер %d, вас понял. Перегон за светофором %s свободен, открываю маршрут.",
+                            train.id, tostring(redName)
+                        ), false)
+                        -- Fallback: if signal stays red after 4s (e.g. map logic), grant permissive (20 km/h) + drop autostop!
+                        local sigRef = redSig
+                        timer.Simple(4, function()
+                            if IsValid(sigRef) and (sigRef.Red or sigRef.Close or sigRef.Occupied) then
+                                sigRef.InvationSignal = true
+                                sigRef.AutostopOverride = true
+                                timer.Simple(25, function()
+                                    if IsValid(sigRef) then
+                                        sigRef.InvationSignal = false
+                                        sigRef.AutostopOverride = nil
+                                    end
+                                end)
+                            end
+                        end)
+                    else
+                        MT.BroadcastDispatcher(string.format(
+                            "Состав номер %d, ожидайте у светофора %s — впереди занят перегон.",
+                            train.id, tostring(redName)
+                        ), false)
+                    end
                 end
             end
 
@@ -1228,20 +1519,25 @@ function MT.ThinkRealTrains()
                     if stDist <= 20 and train.announcedArriveStation ~= nextSt.stationIndex then
                         train.announcedArriveStation = nextSt.stationIndex
                         if MT.PlayStationAnnouncement then
+                            SyncTrainASNPStation(train, nextSt, true)
                             MT.PlayStationAnnouncement(train, nextSt, false)
                         end
                     end
 
-                    if stDist <= 5.5 and train.speed < 9.0 then
+                    -- Self-calculating braking curve for ANY train & speed:
+                    -- enters platform briskly (~35-42 km/h) and nails the stop marker cleanly without crawling or overshooting!
+                    local aBrake = (train.kind == "chura") and 0.72 or 0.65
+                    local brakeZone = math.max(240, ((train.speed * train.speed) / (2 * aBrake)) + 55)
+                    if stDist <= 2.2 and train.speed < 5.0 then
                         train.currentStation = nextSt
                         train.lastStationIdx = nextSt.stationIndex
                         train.state = "stopping_at_station"
-                        train.stateTimer = now + 4.5
+                        train.stateTimer = now + 8.0
                         ApplyBogeyDrive(train, 0, false)
                         continue
-                    elseif stDist < 360 then
-                        local stTarget = math.sqrt(2 * 0.38 * math.max(0, stDist - 1.5))
-                        targetMS = math.min(targetMS, math.max(1.0, stTarget))
+                    elseif stDist < brakeZone then
+                        local stTarget = math.sqrt(2 * aBrake * math.max(0, stDist - 0.2))
+                        targetMS = math.min(targetMS, (stDist > 2.5) and math.max(0.65, stTarget) or stTarget)
                     end
                 end
             end
@@ -1257,15 +1553,35 @@ function MT.ThinkRealTrains()
                 targetMS = math.min(targetMS, math.sqrt(2 * 0.75 * endDist))
             end
 
-            -- Anti-stuck watchdog: if a train wants to move (clear path, green signal) but is stuck at 0 km/h for >18s,
-            -- cleanly recover it by respawning at the start of its route so it never blocks the line!
+            -- Anti-stuck watchdog:
+            -- At 10s: wake sleeping Havok bogey physics + release brakes instead of respawning!
+            -- Only respawn after a full 65s of truly being deadlocked (so trains stop randomly respawning!).
             if targetMS > 2.0 and safeGap > 40 and not stoppingForRed and train.speed < 0.35 then
                 train.stuckSince = train.stuckSince or now
-                if now - train.stuckSince > 18 then
+                local stuckTime = now - train.stuckSince
+                if stuckTime > 10 and not train.stuckWoken then
+                    train.stuckWoken = true
+                    for _, w in ipairs(train.wagons) do
+                        if IsValid(w) then
+                            local wp = w:GetPhysicsObject()
+                            if IsValid(wp) then wp:Wake() end
+                            for _, b in ipairs({ w.FrontBogey, w.RearBogey }) do
+                                if IsValid(b) then
+                                    b.DisableParking = true
+                                    b.ParkingBrakePressure = 0
+                                    b.BrakeCylinderPressure = 0
+                                    b.MotorPower = 0.95
+                                    local bp = b:GetPhysicsObject()
+                                    if IsValid(bp) then bp:Wake() end
+                                end
+                            end
+                        end
+                    end
+                elseif stuckTime > 65 then
                     local rIdx = train.routeIndex
                     local r = train.route
                     local sx = (r.dir == 1) and (r.minX + 120) or (r.maxX - 120)
-                    print(string.format("[Metrostroi AI Traffic] Train #%d stuck at x=%.0f for >18s, recovering cleanly.", train.id, train.x))
+                    print(string.format("[Metrostroi AI Traffic] Train #%d stuck at x=%.0f for >65s, recovering cleanly.", train.id, train.x))
                     MT.RemoveRealTrain(train)
                     table.remove(MT.RealTrains, idx)
                     MT.SpawnRealTrain(rIdx, sx)
@@ -1273,6 +1589,7 @@ function MT.ThinkRealTrains()
                 end
             else
                 train.stuckSince = nil
+                train.stuckWoken = nil
             end
 
             ApplyBogeyDrive(train, targetMS, (safeGap < 15 or (stoppingForRed and train.speed > 4.0)) and targetMS == 0)

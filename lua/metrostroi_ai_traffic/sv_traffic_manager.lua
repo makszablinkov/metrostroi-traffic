@@ -103,8 +103,8 @@ function MT.DiscoverRoutes()
                 local x1 = pdata.x_start or 0
                 local x2 = pdata.x_end or x1
                 local forward = (x2 >= x1)
-                -- Offset by half head-car length (~10.5m) so the nose stops right at the stop marker ("рейка")
-                local stopX = forward and (math.max(x1, x2) - 10.5) or (math.min(x1, x2) + 10.5)
+                -- Offset so the lead car nose stops dead-level with the platform stop marker ("рейка")
+                local stopX = forward and (math.max(x1, x2) - 8.5) or (math.min(x1, x2) + 8.5)
                 local midX = (x1 + x2) * 0.5
 
                 -- Determine which side the platform is on relative to train travel direction
@@ -360,6 +360,7 @@ function MT.GetAllActiveTrains()
 end
 
 function MT.ClearAllTrains()
+    MT._spawnGen = (MT._spawnGen or 0) + 1
     for _, t in ipairs(MT.GetAllActiveTrains()) do
         MT.RemoveTrain(t)
     end
@@ -450,6 +451,50 @@ function MT.SpawnTrain(routeIdx, startX, profileKey)
     return train
 end
 
+local function IsTrackSpanStraight(path, headX, dir, spanMeters)
+    local p1, d1 = Metrostroi.GetTrackPosition(path, headX)
+    local p2, d2 = Metrostroi.GetTrackPosition(path, headX - dir * (spanMeters * 0.35))
+    local p3, d3 = Metrostroi.GetTrackPosition(path, headX - dir * (spanMeters * 0.70))
+    local p4, d4 = Metrostroi.GetTrackPosition(path, headX - dir * spanMeters)
+    if not (p1 and d1 and p2 and d2 and p3 and d3 and p4 and d4) then return false end
+    d1, d2, d3, d4 = d1:GetNormalized(), d2:GetNormalized(), d3:GetNormalized(), d4:GetNormalized()
+    return (d1:Dot(d2) > 0.998) and (d2:Dot(d3) > 0.998) and (d3:Dot(d4) > 0.998) and (d1:Dot(d4) > 0.996)
+end
+
+function MT.FindSafeStraightSpawnX(route, desiredX, wagCount)
+    local spanM = ((wagCount or 6) * 19.5) + 18
+    local minAllowed = route.minX + ((route.dir == 1) and (spanM + 20) or 30)
+    local maxAllowed = route.maxX - ((route.dir == 1) and 30 or (spanM + 20))
+
+    -- 1. Prefer the nearest station platform (stations are guaranteed straight & flat on every Metrostroi map!)
+    local bestStX, bestStDist = nil, 1e18
+    for _, st in ipairs(route.stations or {}) do
+        if st.stopX then
+            local d = math.abs(st.stopX - desiredX)
+            if d < bestStDist and d < 1200 and IsTrackSpanStraight(route.path, st.stopX, route.dir, spanM - 15) then
+                bestStDist = d
+                bestStX = st.stopX
+            end
+        end
+    end
+    if bestStX then return bestStX end
+
+    if minAllowed > maxAllowed then
+        return math.Clamp(desiredX, route.minX + 100, route.maxX - 100)
+    end
+    local base = math.Clamp(desiredX, minAllowed, maxAllowed)
+    if IsTrackSpanStraight(route.path, base, route.dir, spanM) then
+        return base
+    end
+    for delta = 25, 1200, 25 do
+        local c1 = base + delta
+        if c1 <= maxAllowed and IsTrackSpanStraight(route.path, c1, route.dir, spanM) then return c1 end
+        local c2 = base - delta
+        if c2 >= minAllowed and IsTrackSpanStraight(route.path, c2, route.dir, spanM) then return c2 end
+    end
+    return base
+end
+
 function MT.RespawnTraffic()
     MT.ClearAllTrains()
     if not MT.ConVars.Enabled:GetBool() then return end
@@ -464,6 +509,7 @@ function MT.RespawnTraffic()
     local isReal = (string.lower(MT.ConVars.Mode:GetString() or "real") == "real")
     local maxCount = isReal and 8 or 12
     local totalCount = math.Clamp(MT.ConVars.Count:GetInt(), 1, maxCount)
+    local wagCount = math.Clamp(MT.ConVars.Wagons:GetInt(), 3, 8)
     local numRoutes = #MT.Routes
     local perRoute = {}
     for i = 1, numRoutes do perRoute[i] = 0 end
@@ -472,16 +518,17 @@ function MT.RespawnTraffic()
         perRoute[rIdx] = perRoute[rIdx] + 1
     end
 
-    -- Space trains evenly across the entire route span
+    local myGen = MT._spawnGen or 0
+    -- Space trains evenly across the entire route span, snapped to 100% straight track segments!
     local spawnDelay = 0
     for rIdx, count in ipairs(perRoute) do
         local route = MT.Routes[rIdx]
         local span = math.max(300, route.maxX - route.minX - 240)
         local step = span / math.max(1, count)
         for k = 1, count do
-            local offset = (k - 1) * step + 140
-            local sx = (route.dir == 1) and (route.minX + offset) or (route.maxX - offset)
-            sx = math.Clamp(sx, route.minX + 100, route.maxX - 100)
+            local offset = (k - 1) * step + 160
+            local rawX = (route.dir == 1) and (route.minX + offset) or (route.maxX - offset)
+            local sx = isReal and MT.FindSafeStraightSpawnX(route, rawX, wagCount) or math.Clamp(rawX, route.minX + 100, route.maxX - 100)
 
             -- Avoid spawning directly on top of a player's train
             local pos = GetTrackPose(route.path, sx, route.dir, 14)
@@ -499,6 +546,7 @@ function MT.RespawnTraffic()
                     local d = spawnDelay
                     spawnDelay = spawnDelay + 1.4
                     timer.Simple(d, function()
+                        if myGen ~= MT._spawnGen then return end
                         if MT.ConVars.Enabled:GetBool() then
                             MT.SpawnRealTrain(rIdx, sx)
                         end
@@ -629,6 +677,7 @@ function MT.GetNextRedSignal(train)
     local bestDist = 220
     local bestName = nil
     local bestInvation = false
+    local bestSig = nil
 
     for i = 1, #sigs do
         local sig = sigs[i]
@@ -650,14 +699,15 @@ function MT.GetNextRedSignal(train)
                 bestDist = d
                 bestName = sig.Name or "светофор"
                 bestInvation = (sig.InvationSignal == true)
+                bestSig = sig
             end
         end
     end
 
     if bestName then
-        return bestDist, bestName, bestInvation
+        return bestDist, bestName, bestInvation, bestSig
     end
-    return nil, nil, false
+    return nil, nil, false, nil
 end
 
 function MT.GetNextStation(train)
@@ -1360,7 +1410,9 @@ local function HandleTrafficCommand(ply, cmd, arg)
     elseif cmd == "count" and tonumber(arg) then
         local n = math.Clamp(math.floor(tonumber(arg)), 1, 12)
         RunConsoleCommand("metrostroi_traffic_count", tostring(n))
-        timer.Simple(0.1, function() MT.RespawnTraffic() end)
+        timer.Create("MetrostroiAITraffic_CountDebounce", 0.25, 1, function()
+            if MT.ConVars.Enabled:GetBool() then MT.RespawnTraffic() end
+        end)
         MT.PrintToPlayer(ply, "Установлено составов: " .. n)
     elseif cmd == "interval" and tonumber(arg) then
         local sec = math.Clamp(math.floor(tonumber(arg)), 30, 300)

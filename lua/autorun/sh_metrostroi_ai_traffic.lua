@@ -8,7 +8,7 @@ MetrostroiTraffic.ConVars = {
     Mode         = CreateConVar("metrostroi_traffic_mode", "real", {FCVAR_ARCHIVE, FCVAR_REPLICATED}, "Режим трафика: real (физические поезда) / lite (облегчённые)"),
     Count        = CreateConVar("metrostroi_traffic_count", "2", {FCVAR_ARCHIVE, FCVAR_REPLICATED}, "Количество составов ИИ-трафика (1-12)", 1, 12),
     Wagons       = CreateConVar("metrostroi_traffic_wagons", "4", {FCVAR_ARCHIVE, FCVAR_REPLICATED}, "Количество вагонов в составе (3-8)", 3, 8),
-    Model        = CreateConVar("metrostroi_traffic_model", "chura", {FCVAR_ARCHIVE, FCVAR_REPLICATED}, "Модель составов: chura, nomernoy, mix"),
+    Model        = CreateConVar("metrostroi_traffic_model", "nomernoy", {FCVAR_ARCHIVE, FCVAR_REPLICATED}, "Модель составов: nomernoy, chura, mix"),
     Interval     = CreateConVar("metrostroi_traffic_interval", "90", {FCVAR_ARCHIVE, FCVAR_REPLICATED}, "Целевой интервал движения в секундах (30-300)", 30, 300),
     MaxSpeed     = CreateConVar("metrostroi_traffic_max_speed", "70", {FCVAR_ARCHIVE, FCVAR_REPLICATED}, "Максимальная скорость трафика, км/ч (30-85)", 30, 85),
     Incidents    = CreateConVar("metrostroi_traffic_incidents", "1", {FCVAR_ARCHIVE, FCVAR_REPLICATED}, "Случайные происшествия у трафика (0/1)"),
@@ -83,9 +83,7 @@ MetrostroiTraffic.Profiles = {
 }
 
 MetrostroiTraffic.DriverModels = {
-    "models/player/metrodriver/metrodriver_01.mdl",
     "models/player/metrodriver/metrodriver_02.mdl",
-    "models/player/metrodriver/metrodriver_03.mdl",
     "models/player/metrodriver/metrodriver_04.mdl",
     "models/player/metrodriver/metrodriver_05.mdl",
     "models/player/metrodriver/metrodriver_06.mdl",
