@@ -1,7 +1,5 @@
 <p align="center"><img src="assets/preview.gif" alt="Metrostroi AI Traffic" width="760"></p>
 
-<p align="center"><img src="assets/ai-notice.gif" alt="Внимание: использовалась нейросеть в разработке данного репозитория" width="760"></p>
-
 # Metrostroi AI Traffic
 
 Аддон автоматического **физического ИИ-трафика поездов** и **локального голосового диспетчера по рации** для **Garry's Mod — Metrostroi Subway Simulator**.
