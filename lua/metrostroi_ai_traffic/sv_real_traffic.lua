@@ -16,25 +16,109 @@ local function IsClassAvailable(cls)
     return scripted_ents.GetStored(cls) ~= nil
 end
 
+local function ResolveKindFromClass(cls)
+    if cls == "gmod_subway_81-765e" then return "chura" end
+    if string.find(cls, "81%-717", 1, false) then return "nomernoy" end
+    return "generic"
+end
+
 local function PickRealTrainClasses(pref)
-    pref = string.lower(pref or "chura")
+    pref = string.lower(string.Trim(pref or "nomernoy"))
     local hasChura = IsClassAvailable("gmod_subway_81-765e") and IsClassAvailable("gmod_subway_81-766e")
     local has717 = IsClassAvailable("gmod_subway_81-717_mvm") and IsClassAvailable("gmod_subway_81-714_mvm")
 
+    -- Built-in presets
     if pref == "nomernoy" and has717 then
-        return "nomernoy", "gmod_subway_81-717_mvm", "gmod_subway_81-714_mvm", "81-717/714 «Номерной»"
+        return "nomernoy", "gmod_subway_81-717_mvm", "gmod_subway_81-714_mvm", "81-717/714 «Номерной»", nil
+    elseif pref == "chura" and hasChura then
+        return "chura", "gmod_subway_81-765e", "gmod_subway_81-766e", "81-760Э «Чура»", nil
     elseif pref == "mix" and hasChura and has717 then
         if math.random() > 0.45 then
-            return "chura", "gmod_subway_81-765e", "gmod_subway_81-766e", "81-760Э «Чура»"
+            return "chura", "gmod_subway_81-765e", "gmod_subway_81-766e", "81-760Э «Чура»", nil
         else
-            return "nomernoy", "gmod_subway_81-717_mvm", "gmod_subway_81-714_mvm", "81-717/714 «Номерной»"
+            return "nomernoy", "gmod_subway_81-717_mvm", "gmod_subway_81-714_mvm", "81-717/714 «Номерной»", nil
         end
+    end
+
+    -- Dynamic lookup across ALL installed Metrostroi trains (random, exact class, or substring!)
+    local installed = MT.GetInstalledTrains and MT.GetInstalledTrains() or {}
+    local picked = nil
+    if pref == "random" and #installed > 0 then
+        picked = installed[math.random(1, #installed)]
+    else
+        for _, info in ipairs(installed) do
+            if string.lower(info.class) == pref then
+                picked = info
+                break
+            end
+        end
+        if not picked then
+            for _, info in ipairs(installed) do
+                if string.find(string.lower(info.class), pref, 1, true)
+                    or string.find(string.lower(info.name), pref, 1, true) then
+                    picked = info
+                    break
+                end
+            end
+        end
+    end
+
+    if picked then
+        local stored = scripted_ents.GetStored(picked.class)
+        local t = stored and stored.t
+        local sp = t and t.Spawner
+        local interim = (sp and sp.interim and IsClassAvailable(sp.interim)) and sp.interim or picked.class
+        local sfunc = (sp and isfunction(sp.spawnfunc)) and sp.spawnfunc or nil
+        return ResolveKindFromClass(picked.class), picked.class, interim, picked.name, sfunc
+    end
+
+    -- Safe fallback if requested preset is missing on this server
+    if has717 then
+        return "nomernoy", "gmod_subway_81-717_mvm", "gmod_subway_81-714_mvm", "81-717/714 «Номерной»", nil
     elseif hasChura then
-        return "chura", "gmod_subway_81-765e", "gmod_subway_81-766e", "81-760Э «Чура»"
-    elseif has717 then
-        return "nomernoy", "gmod_subway_81-717_mvm", "gmod_subway_81-714_mvm", "81-717/714 «Номерной»"
+        return "chura", "gmod_subway_81-765e", "gmod_subway_81-766e", "81-760Э «Чура»", nil
+    elseif #installed > 0 then
+        local fb = installed[1]
+        local sp = scripted_ents.GetStored(fb.class).t.Spawner
+        local interim = (sp and sp.interim and IsClassAvailable(sp.interim)) and sp.interim or fb.class
+        return ResolveKindFromClass(fb.class), fb.class, interim, fb.name, (sp and isfunction(sp.spawnfunc)) and sp.spawnfunc or nil
     end
     return nil
+end
+
+local function HasSkinOption(cls, field, wantId)
+    if not wantId or wantId == "" then return false end
+    if not MT.GetTrainSkinOptions then return true end
+    local opts = MT.GetTrainSkinOptions(cls, field)
+    if not opts or #opts == 0 then return false end
+    for _, o in ipairs(opts) do
+        if o.id == wantId or o.label == wantId then return true end
+    end
+    return false
+end
+
+local function ApplyConfiguredSkins(ent)
+    if not IsValid(ent) or not MT.ConVars then return end
+    local cls = ent:GetClass()
+    local tex = MT.ConVars.SkinTrain and string.Trim(MT.ConVars.SkinTrain:GetString()) or ""
+    local passTex = MT.ConVars.SkinPass and string.Trim(MT.ConVars.SkinPass:GetString()) or ""
+    local cabTex = MT.ConVars.SkinCab and string.Trim(MT.ConVars.SkinCab:GetString()) or ""
+    local changed = false
+    if tex ~= "" and HasSkinOption(cls, "Texture", tex) then
+        ent:SetNW2String("Texture", tex)
+        changed = true
+    end
+    if passTex ~= "" and HasSkinOption(cls, "PassTexture", passTex) then
+        ent:SetNW2String("PassTexture", passTex)
+        changed = true
+    end
+    if cabTex ~= "" and HasSkinOption(cls, "CabTexture", cabTex) then
+        ent:SetNW2String("CabTexture", cabTex)
+        changed = true
+    end
+    if changed and ent.TrainSpawnerUpdate then
+        pcall(function() ent:TrainSpawnerUpdate() end)
+    end
 end
 
 --------------------------------------------------------------------------------
@@ -285,11 +369,16 @@ local function SetupRealTrainSystems(train)
         else
             pcall(function()
                 w:TriggerInput("VBSet", 1)
+                w:TriggerInput("BatterySet", 1)
                 w:TriggerInput("L_1Set", 1)
                 w:TriggerInput("L_2Set", 1)
                 w:TriggerInput("L_3Set", 1)
                 w:TriggerInput("L_4Set", 1)
+                w:TriggerInput("SalonLightingSet", 1)
+                w:TriggerInput("Headlights1Set", 1)
+                w:TriggerInput("Headlights2Set", 1)
                 w:TriggerInput("BPSNonSet", 1)
+                w:TriggerInput("VMKSet", 1)
                 w:TriggerInput("VUD1Set", 1)
                 w:TriggerInput("VUD2Set", 1)
                 w:TriggerInput("KDLKSet", 0)
@@ -413,6 +502,19 @@ local function SetupRealTrainSystems(train)
                         self:SetPackedRatio("FrontLeak", 0)
                         self:SetPackedRatio("RearLeak", 0)
                         local isNear = (tr.isNearPlayer ~= false)
+                        -- Keep Nomernoy saloon lighting brightly lit when near players (never drop to dim emergency-only!)
+                        if isNear then
+                            self:SetLightPower(11, true, 0.9)
+                            self:SetLightPower(12, true, 0.9)
+                            self:SetLightPower(13, true, 0.9)
+                            if self.SetPackedBool then
+                                self:SetPackedBool("PanelLights", true)
+                            end
+                        else
+                            self:SetLightPower(11, false, 0)
+                            self:SetLightPower(12, false, 0)
+                            self:SetLightPower(13, false, 0)
+                        end
                         if isLead then
                             local hlOn = isNear and (not tr.headlightsBlinkOff)
                             self:SetPackedBool("Headlights1", hlOn)
@@ -454,6 +556,24 @@ local function SetupRealTrainSystems(train)
         if not IsValid(lead) or not lead.ASNP then return end
         local asnp = lead.ASNP
         local ann = lead:GetNW2Int("Announcer", 1)
+        -- Auto-skip missing announcer packs (e.g. Crossline pack #1 MakichOS without audio files!)
+        if Metrostroi.AnnouncementsASNP then
+            local function AnnExists(idx)
+                local a = Metrostroi.AnnouncementsASNP[idx]
+                if not a then return false end
+                local p = (istable(a.odz) and a.odz[1]) or (istable(a.click1) and a.click1[1]) or nil
+                return p and file.Exists("sound/" .. p, "GAME") or false
+            end
+            if not AnnExists(ann) then
+                for i = 1, #Metrostroi.AnnouncementsASNP do
+                    if AnnExists(i) and Metrostroi.ASNPSetup and Metrostroi.ASNPSetup[i] then
+                        ann = i
+                        lead:SetNW2Int("Announcer", ann)
+                        break
+                    end
+                end
+            end
+        end
         local stbl = Metrostroi.ASNPSetup and Metrostroi.ASNPSetup[ann]
         if not stbl or not stbl[1] then return end
 
@@ -571,16 +691,30 @@ local function SetRealDoors(train, leftOpen, rightOpen)
                 head:TriggerInput("VUD2Set", 1)
                 head:TriggerInput("VUD1Set", 0)
                 head:TriggerInput("DoorSelectSet", rightOpen and 1 or 0)
-                if leftOpen then head:TriggerInput("KDLSet", 1) end
-                if rightOpen then head:TriggerInput("KDPSet", 1) end
+                head:TriggerInput("DoorSelectLSet", leftOpen and 1 or 0)
+                head:TriggerInput("DoorSelectRSet", rightOpen and 1 or 0)
+                if leftOpen then
+                    head:TriggerInput("KDLSet", 1)
+                    head:TriggerInput("DoorLeftSet", 1)
+                end
+                if rightOpen then
+                    head:TriggerInput("KDPSet", 1)
+                    head:TriggerInput("DoorRightSet", 1)
+                end
                 timer.Simple(0.65, function()
                     if IsValid(head) then
                         head:TriggerInput("KDLSet", 0)
                         head:TriggerInput("KDPSet", 0)
+                        head:TriggerInput("DoorLeftSet", 0)
+                        head:TriggerInput("DoorRightSet", 0)
                     end
                 end)
             else
                 head:TriggerInput("VUD1Set", 1)
+                head:TriggerInput("DoorCloseSet", 1)
+                timer.Simple(0.4, function()
+                    if IsValid(head) then head:TriggerInput("DoorCloseSet", 0) end
+                end)
             end
         end)
     end
@@ -750,11 +884,11 @@ function MT.ClearAllRealTrains()
     MT.RealTrains = {}
 end
 
-function MT.SpawnRealTrain(routeIdx, startX)
+function MT.SpawnRealTrain(routeIdx, startX, skipStations, fixedRouteNum)
     local route = MT.Routes[routeIdx]
     if not route then return nil end
 
-    local kind, headClass, intClass, displayName = PickRealTrainClasses(MT.ConVars.Model:GetString())
+    local kind, headClass, intClass, displayName, spawnFunc = PickRealTrainClasses(MT.ConVars.Model:GetString())
     if not kind then return nil end
 
     local maxMapWagons = 8
@@ -771,31 +905,53 @@ function MT.SpawnRealTrain(routeIdx, startX)
         maxMapWagons = math.Clamp(math.floor((minPlatLen + 3) / 19.5), 3, 8)
     end
     local wagCount = math.min(math.Clamp(MT.ConVars.Wagons:GetInt(), 3, 8), maxMapWagons)
-    local routeNum = MT.NextRouteNum
-    MT.NextRouteNum = (MT.NextRouteNum >= 89) and 10 or (MT.NextRouteNum + 1)
+    -- Articulated Rusich (81-740.1 / 81-740.4): 1 spawned car = 2 accordion-joined sections!
+    local isRusich = string.find(string.lower(headClass or ""), "81%-740", 1, false) ~= nil
+    if isRusich then
+        wagCount = math.Clamp(math.floor(wagCount / 2), 2, 4)
+    end
+    local routeNum = tonumber(fixedRouteNum) or MT.NextRouteNum
+    if not tonumber(fixedRouteNum) then
+        MT.NextRouteNum = (MT.NextRouteNum >= 89) and 10 or (MT.NextRouteNum + 1)
+    end
 
     local pos, fdir = Metrostroi.GetTrackPosition(route.path, math.Clamp(startX, 80, route.length - 80))
     if not pos or not fdir then return nil end
     local travelDir = (route.dir >= 0) and fdir:GetNormalized() or (-fdir:GetNormalized())
     local headAng = travelDir:Angle()
 
-    -- Snap to a clean, UNOCCUPIED straight station track so real wagons never clip tunnel walls or another train
+    -- Snap to a clean, UNOCCUPIED straight station track (skip stations already marked bad during this spawn!)
     local bestSt = nil
     local bestD = 1e9
     for _, st in ipairs(route.stations or {}) do
+        if skipStations and skipStations[st] then continue end
         local stX = st.stopX or 0
         local sp = Metrostroi.GetTrackPosition(route.path, math.Clamp(stX, 80, route.length - 80))
         if not sp then continue end
         local occupied = false
         for tr in pairs(Metrostroi.SpawnedTrains or {}) do
-            if IsValid(tr) and tr:GetPos():DistToSqr(sp) < 2200 * 2200 then
+            if IsValid(tr) and tr:GetPos():DistToSqr(sp) < 4500 * 4500 then
                 occupied = true
                 break
+            end
+        end
+        if not occupied then
+            for _, rt in ipairs(MT.RealTrains or {}) do
+                if rt and not rt.removed and rt.wagons and IsValid(rt.wagons[1]) then
+                    if rt.wagons[1]:GetPos():DistToSqr(sp) < 4500 * 4500 then
+                        occupied = true
+                        break
+                    end
+                end
             end
         end
         if occupied then continue end
         local d = math.abs(stX - startX)
         if d < bestD then bestD = d; bestSt = st end
+    end
+    if not bestSt then
+        -- Never fall back to spawning on top of another train! Caller's EnsureRealRespawn will retry cleanly.
+        return nil
     end
     if bestSt then
         local stX = bestSt.stopX
@@ -818,6 +974,14 @@ function MT.SpawnRealTrain(routeIdx, startX)
         local cls = (isFront or isRear) and headClass or intClass
         local rot = isRear
 
+        if isfunction(spawnFunc) then
+            local ok, sfCls, sfRot = pcall(spawnFunc, i, wagCount, rot)
+            if ok and isstring(sfCls) and IsClassAvailable(sfCls) then
+                cls = sfCls
+                if isbool(sfRot) then rot = sfRot end
+            end
+        end
+
         local ent = ents.Create(cls)
         if not IsValid(ent) then
             for _, w in ipairs(wagons) do if IsValid(w) then w:Remove() end end
@@ -826,13 +990,19 @@ function MT.SpawnRealTrain(routeIdx, startX)
 
         if i == 1 then
             -- Spawn slightly ABOVE track centerline so RerailTrain's downward trace ALWAYS hits rail tops cleanly on EVERY map!
-            ent:SetPos(pos + Vector(0, 0, 10))
+            ent:SetPos(pos + Vector(0, 0, 22))
             ent:SetAngles(headAng)
             ent:Spawn()
             ent:Activate()
+            ApplyConfiguredSkins(ent)
             if not Metrostroi.RerailTrain(ent) then
                 print("[Metrostroi AI Traffic] RerailTrain failed for lead wagon at x=" .. tostring(math.floor(startX)))
                 ent:Remove()
+                if bestSt then
+                    skipStations = skipStations or {}
+                    skipStations[bestSt] = true
+                    return MT.SpawnRealTrain(routeIdx, startX, skipStations, fixedRouteNum)
+                end
                 return nil
             end
         else
@@ -843,6 +1013,7 @@ function MT.SpawnRealTrain(routeIdx, startX)
             ent:SetAngles(lastEnt:LocalToWorldAngles(Angle(0, rot ~= lastRot and 180 or 0, 0)))
             ent:Spawn()
             ent:Activate()
+            ApplyConfiguredSkins(ent)
 
             -- Exact Metrostroi train_spawner.lua coupler/bogey placement math
             local bogeyL1 = lastRot and lastEnt.FrontBogey or lastEnt.RearBogey
@@ -892,10 +1063,16 @@ function MT.SpawnRealTrain(routeIdx, startX)
                 bogeyE2:SetPos(ent:LocalToWorld(bogeyE2.SpawnPos))
             end
 
+            ent:SetPos(ent:GetPos() + Vector(0, 0, 12))
             if not Metrostroi.RerailTrain(ent) then
-                print("[Metrostroi AI Traffic] RerailTrain failed for wagon #" .. i .. ", aborting train spawn.")
+                print("[Metrostroi AI Traffic] RerailTrain failed for wagon #" .. i .. ", trying next station.")
                 ent:Remove()
                 for _, w in ipairs(wagons) do if IsValid(w) then w:Remove() end end
+                if bestSt then
+                    skipStations = skipStations or {}
+                    skipStations[bestSt] = true
+                    return MT.SpawnRealTrain(routeIdx, startX, skipStations, fixedRouteNum)
+                end
                 return nil
             end
         end
@@ -1121,11 +1298,27 @@ end
 
 local function IsTrainDerailed(train)
     if not train or not train.wagons then return false end
-    for _, w in ipairs(train.wagons) do
+    local r = train.route
+    for i, w in ipairs(train.wagons) do
         if IsValid(w) then
             local ang = w:GetAngles()
-            if math.abs(ang.r) > 20 or math.abs(ang.p) > 22 then
+            if math.abs(ang.r) > 18 or math.abs(ang.p) > 20 then
                 return true
+            end
+            -- Catch flat sideways derailments (even while moving!): measure PERPENDICULAR offset from track centerline
+            if i == 1 and r and r.path and train.x and Metrostroi and Metrostroi.GetTrackPosition then
+                local tp, td = Metrostroi.GetTrackPosition(r.path, math.Clamp(train.x, 10, (r.length or 1000) - 10))
+                if tp and td then
+                    local wp = w:GetPos()
+                    local right = Vector(-td.y, td.x, 0)
+                    local rl = right:Length2D()
+                    if rl > 0.001 then
+                        local lat = math.abs((wp.x - tp.x) * (right.x / rl) + (wp.y - tp.y) * (right.y / rl))
+                        if lat > 65 then
+                            return true
+                        end
+                    end
+                end
             end
         end
     end
@@ -1193,56 +1386,16 @@ function MT.ThinkRealTrains()
             MT.BroadcastDispatcher(string.format("Состав №%d — неисправность устранена, возобновляет движение.", train.id), false)
         end
 
-        -- Hybrid derailment protection: stop immediately if any car tilts off rails!
-        if train.state == "derailed" then
-            ApplyBogeyDrive(train, 0, true)
-            if now >= (train.stateTimer or 0) then
-                local rIdx = train.routeIndex
-                local r = train.route
-                local rawX = (r.dir == 1) and (r.minX + 160) or (r.maxX - 160)
-                local sx = MT.FindSafeStraightSpawnX and MT.FindSafeStraightSpawnX(r, rawX, #train.wagons) or rawX
-                MT.RemoveRealTrain(train)
-                table.remove(MT.RealTrains, idx)
-                MT.SpawnRealTrain(rIdx, sx)
-            end
-            continue
-        elseif train.state ~= "coupling" then
-            if IsTrainDerailed(train) then
-                train.derailSince = train.derailSince or now
-                if (now - train.derailSince) >= 2.5 then
-                    ApplyBogeyDrive(train, 0, true)
-                    local playerNear = false
-                    for _, ply in ipairs(player.GetAll()) do
-                        if IsValid(ply) and ply:GetPos():DistToSqr(head:GetPos()) < (3400 * 3400) then
-                            playerNear = true
-                            break
-                        end
-                    end
-                    if playerNear then
-                        train.state = "derailed"
-                        train.stateTimer = now + 15
-                        if now - lastDerailAnnounce > 180 then
-                            lastDerailAnnounce = now
-                            MT.BroadcastDispatcher(string.format(
-                                "Внимание! Сход подвижного состава №%d, применено экстренное торможение. Убираем состав с линии.",
-                                train.id
-                            ), true)
-                        end
-                    else
-                        -- Far from players: silently remove & respawn fresh train on straight starting track
-                        local rIdx = train.routeIndex
-                        local r = train.route
-                        local sx = (r.dir == 1) and (r.minX + 120) or (r.maxX - 120)
-                        MT.RemoveRealTrain(train)
-                        table.remove(MT.RealTrains, idx)
-                        MT.SpawnRealTrain(rIdx, sx)
-                    end
-                    continue
-                end
-            else
-                train.derailSince = nil
-            end
+local function EnsureRealRespawn(rIdx, sx, fixedId)
+    if MT.SpawnRealTrain(rIdx, sx, nil, fixedId) then return end
+    timer.Simple(15, function()
+        if not MT.ConVars or not MT.ConVars.Enabled:GetBool() then return end
+        local want = MT.ConVars.Count:GetInt()
+        if #MT.RealTrains < want then
+            EnsureRealRespawn(rIdx, sx, fixedId)
         end
+    end)
+end
 
         if train.state == "coupling" then
             if now >= train.stateTimer then
@@ -1373,9 +1526,10 @@ function MT.ThinkRealTrains()
                 local nr = MT.Routes[nextRoute]
                 local rawX = (nr.dir == 1) and (nr.minX + 160) or (nr.maxX - 160)
                 local sx = MT.FindSafeStraightSpawnX and MT.FindSafeStraightSpawnX(nr, rawX, #train.wagons) or rawX
+                local oldId = train.id
                 MT.RemoveRealTrain(train)
                 table.remove(MT.RealTrains, idx)
-                MT.SpawnRealTrain(nextRoute, sx)
+                EnsureRealRespawn(nextRoute, sx, oldId)
                 continue
             end
 
@@ -1419,18 +1573,44 @@ function MT.ThinkRealTrains()
                 train.redWaitStart = nil
             end
 
-            -- AI driver calls the dispatcher on the radio if held at a red signal for >12 seconds!
+            -- Dead ARS-0 blind-spot recovery: if ARS reads 0 while there is NO red signal and NO train ahead,
+            -- creep forward cautiously at 20 km/h after 3s so the train never freezes and queues traffic behind it!
+            if sigKMH == 0 and not stoppingForRed and not redDist and safeGap > 120 then
+                train.arsZeroSince = train.arsZeroSince or now
+                if (now - train.arsZeroSince) >= 3.0 then
+                    targetMS = math.max(targetMS, 20 / 3.6)
+                end
+            else
+                train.arsZeroSince = nil
+            end
+
+            -- Auto-open closed route signal (like !sopen) silently ONLY if the track ahead is clear
+            -- and no player train is AHEAD of / on the switch (ignore player trains waiting BEHIND us!)
             if stoppingForRed and train.speed < 0.6 and IsValid(redSig) then
                 train.redWaitStart = train.redWaitStart or now
-                if (now - train.redWaitStart) >= 12 and now >= (train.nextDispCall or 0) then
-                    train.nextDispCall = now + 35
-                    if safeGap > 120 then
-                        -- Track ahead is clear: dispatcher throws switches & opens the route (or grants permissive if still locked)
+                if (now - train.redWaitStart) >= 3.0 and now >= (train.nextDispCall or 0) then
+                    local function IsPlayerTrainBlockingAhead(sig)
+                        if not IsValid(sig) or not IsValid(head) then return false end
+                        local sp = sig:GetPos()
+                        local fwd = head:GetAngles():Forward()
+                        for trEnt in pairs(Metrostroi.SpawnedTrains or {}) do
+                            if IsValid(trEnt) and not trEnt.IsAITraffic then
+                                local delta = trEnt:GetPos() - sp
+                                if delta:LengthSqr() < (8400 * 8400) and delta:Dot(fwd) > -400 then
+                                    return true
+                                end
+                            end
+                        end
+                        return false
+                    end
+
+                    if safeGap > 220 and not IsPlayerTrainBlockingAhead(redSig) then
+                        train.nextDispCall = now + 20
                         redSig.Close = false
                         local bestRoute = nil
                         if istable(redSig.Routes) then
                             for k, r in ipairs(redSig.Routes) do
-                                if r.NextSignal and r.NextSignal ~= "" and r.NextSignal ~= "X" then
+                                if r.NextSignal and r.NextSignal ~= "" and r.NextSignal ~= "X" and not r.Emer then
                                     bestRoute = k
                                     break
                                 end
@@ -1439,29 +1619,25 @@ function MT.ThinkRealTrains()
                         if bestRoute and redSig.OpenRoute then
                             pcall(function() redSig:OpenRoute(bestRoute) end)
                         end
-                        MT.BroadcastDispatcher(string.format(
-                            "Состав номер %d, вас понял. Перегон за светофором %s свободен, открываю маршрут.",
-                            train.id, tostring(redName)
-                        ), false)
-                        -- Fallback: if signal stays red after 4s (e.g. map logic), grant permissive (20 km/h) + drop autostop!
+                        -- Fallback: if signal stays red after 4s and track ahead is still clear of player trains, allow cautious pass
                         local sigRef = redSig
                         timer.Simple(4, function()
+                            if train.removed or not IsValid(head) then return end
                             if IsValid(sigRef) and (sigRef.Red or sigRef.Close or sigRef.Occupied) then
-                                sigRef.InvationSignal = true
-                                sigRef.AutostopOverride = true
-                                timer.Simple(25, function()
-                                    if IsValid(sigRef) then
-                                        sigRef.InvationSignal = false
-                                        sigRef.AutostopOverride = nil
-                                    end
-                                end)
+                                if not IsPlayerTrainBlockingAhead(sigRef) then
+                                    sigRef.InvationSignal = true
+                                    sigRef.AutostopOverride = true
+                                    timer.Simple(25, function()
+                                        if IsValid(sigRef) then
+                                            sigRef.InvationSignal = false
+                                            sigRef.AutostopOverride = nil
+                                        end
+                                    end)
+                                end
                             end
                         end)
                     else
-                        MT.BroadcastDispatcher(string.format(
-                            "Состав номер %d, ожидайте у светофора %s — впереди занят перегон.",
-                            train.id, tostring(redName)
-                        ), false)
+                        train.nextDispCall = now + 5
                     end
                 end
             end
@@ -1543,7 +1719,7 @@ function MT.ThinkRealTrains()
                     -- enters platform briskly (~35-42 km/h) and nails the stop marker cleanly without crawling or overshooting!
                     local aBrake = (train.kind == "chura") and 0.72 or 0.65
                     local brakeZone = math.max(240, ((train.speed * train.speed) / (2 * aBrake)) + 55)
-                    if stDist <= 2.2 and train.speed < 5.0 then
+                    if (stDist <= 2.2 and train.speed < 5.0) or (stoppingForRed and train.speed < 0.3 and stDist <= 28 and train.lastStationIdx ~= nextSt.stationIndex) then
                         train.currentStation = nextSt
                         train.lastStationIdx = nextSt.stationIndex
                         train.state = "stopping_at_station"
@@ -1561,20 +1737,21 @@ function MT.ThinkRealTrains()
             local endDist = (train.dir == 1) and (train.route.maxX - train.x) or (train.x - train.route.minX)
             if endDist <= 25 then
                 train.state = "turnback"
-                train.stateTimer = now + 8
+                train.stateTimer = now + 40
                 ApplyBogeyDrive(train, 0, false)
                 continue
             elseif endDist < 150 then
                 targetMS = math.min(targetMS, math.sqrt(2 * 0.75 * endDist))
             end
 
-            -- Anti-stuck watchdog:
-            -- At 10s: wake sleeping Havok bogey physics + release brakes instead of respawning!
-            -- Only respawn after a full 65s of truly being deadlocked (so trains stop randomly respawning!).
+            -- Anti-stuck watchdog (also catches flat sideways bogey derailments where roll stays ~0-4 deg!):
+            -- 8s: wake sleeping Havok bogey physics + release brakes
+            -- 12s: try in-place Metrostroi.RerailTrain on all wagons
+            -- 20s: remove & respawn cleanly on a free station with the same route number
             if targetMS > 2.0 and safeGap > 40 and not stoppingForRed and train.speed < 0.35 then
                 train.stuckSince = train.stuckSince or now
                 local stuckTime = now - train.stuckSince
-                if stuckTime > 10 and not train.stuckWoken then
+                if stuckTime > 8 and not train.stuckWoken then
                     train.stuckWoken = true
                     for _, w in ipairs(train.wagons) do
                         if IsValid(w) then
@@ -1592,14 +1769,15 @@ function MT.ThinkRealTrains()
                             end
                         end
                     end
-                elseif stuckTime > 65 then
+                elseif stuckTime > 20 then
                     local rIdx = train.routeIndex
                     local r = train.route
                     local sx = (r.dir == 1) and (r.minX + 120) or (r.maxX - 120)
-                    print(string.format("[Metrostroi AI Traffic] Train #%d stuck at x=%.0f for >65s, recovering cleanly.", train.id, train.x))
+                    print(string.format("[Metrostroi AI Traffic] Train #%d stuck at x=%.0f for >20s, recovering cleanly.", train.id, train.x))
+                    local oldId = train.id
                     MT.RemoveRealTrain(train)
                     table.remove(MT.RealTrains, idx)
-                    MT.SpawnRealTrain(rIdx, sx)
+                    EnsureRealRespawn(rIdx, sx, oldId)
                     continue
                 end
             else

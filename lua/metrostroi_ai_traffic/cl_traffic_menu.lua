@@ -140,9 +140,50 @@ hook.Add("PopulateToolMenu", "MetrostroiAITraffic_Menu", function()
         panel:NumSlider("Коррекция высоты (Z)", "metrostroi_traffic_z_offset", -60, 60, 0)
 
         local combo = panel:ComboBox("Модель поездов", "metrostroi_traffic_model")
+        combo:AddChoice("81-717/714 «Номерной» (по умолчанию)", "nomernoy")
         combo:AddChoice("81-760Э «Чура»", "chura")
-        combo:AddChoice("81-717/714 «Номерной»", "nomernoy")
         combo:AddChoice("Смешанный (Чура + Номерной)", "mix")
+        combo:AddChoice("Случайный (из всех установленных)", "random")
+
+        local installed = MetrostroiTraffic.GetInstalledTrains and MetrostroiTraffic.GetInstalledTrains() or {}
+        for _, info in ipairs(installed) do
+            combo:AddChoice(info.name .. " (" .. string.gsub(info.class, "^gmod_subway_", "") .. ")", info.class)
+        end
+
+        local skinTrainBox = panel:ComboBox("Окраска кузова", "metrostroi_traffic_skin_train")
+        local skinPassBox  = panel:ComboBox("Окраска салона", "metrostroi_traffic_skin_pass")
+        local skinCabBox   = panel:ComboBox("Окраска кабины", "metrostroi_traffic_skin_cab")
+
+        local function ResolveClassForSkins(val)
+            val = string.lower(val or "")
+            if val == "nomernoy" or val == "" then return "gmod_subway_81-717_mvm" end
+            if val == "chura" then return "gmod_subway_81-765e" end
+            return val
+        end
+
+        local function RefreshSkinCombos(modelVal)
+            local cls = ResolveClassForSkins(modelVal)
+            local function fill(box, field)
+                box:Clear()
+                box:AddChoice("Стандартная (по умолчанию)", "")
+                local opts = MetrostroiTraffic.GetTrainSkinOptions and MetrostroiTraffic.GetTrainSkinOptions(cls, field) or {}
+                for _, o in ipairs(opts) do
+                    box:AddChoice(o.label, o.id)
+                end
+            end
+            fill(skinTrainBox, "Texture")
+            fill(skinPassBox,  "PassTexture")
+            fill(skinCabBox,   "CabTexture")
+        end
+
+        local curModel = GetConVar("metrostroi_traffic_model") and GetConVar("metrostroi_traffic_model"):GetString() or "nomernoy"
+        RefreshSkinCombos(curModel)
+
+        local origOnSelect = combo.OnSelect
+        combo.OnSelect = function(self, idx, val, data)
+            if origOnSelect then origOnSelect(self, idx, val, data) end
+            RefreshSkinCombos(data or val)
+        end
 
         panel:CheckBox("Пассажиры на станциях", "metrostroi_traffic_passengers")
         panel:CheckBox("Синхронизация с сервером (поток пассажиров)", "metrostroi_traffic_sync_server")

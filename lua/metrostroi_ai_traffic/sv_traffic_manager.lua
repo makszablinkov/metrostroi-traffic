@@ -629,13 +629,21 @@ function MT.GetSignalSpeedLimitKMH(train)
     train._nextSigCheck = now + 0.35
 
     local best = maxSpd
-    -- Check current block AND 90m ahead so the train slows down BEFORE entering a 40/60 speed-limit curve!
+    -- Check current block AND 90m ahead (staying within route bounds so dead-end ARS=0 doesn't freeze trains on platforms!)
     for i = 1, 2 do
         local lookAhead = ARS_LOOKAHEADS[i]
-        local _, _, node = GetTrackPose(train.route.path, train.x + train.dir * lookAhead, train.dir, 106)
+        local probeX = train.x + train.dir * lookAhead
+        if lookAhead > 0 and (probeX < (train.route.minX + 15) or probeX > (train.route.maxX - 15)) then
+            continue
+        end
+        local _, _, node = GetTrackPose(train.route.path, probeX, train.dir, 106)
         if node then
-            local ars = Metrostroi.GetARSJoint(node, train.x + train.dir * lookAhead, train.dir == 1)
+            local ars = Metrostroi.GetARSJoint(node, probeX, train.dir == 1)
             local lim = DecodeARSLimitKMH(ars, maxSpd)
+            -- Don't let a far lookahead ARS=0 dead-stop the train while the current block is open (>= 40)
+            if lookAhead > 0 and lim == 0 and best >= 40 then
+                continue
+            end
             if lim < best then best = lim end
         end
     end
@@ -840,8 +848,32 @@ end
 function MT.PlayStationAnnouncement(train, station, isDeparture)
     if not station or not train or not train.wagons then return end
     local head = train.wagons[1]
-    if not IsValid(head) or not IsAnyPlayerNear(head:GetPos(), 1800) then return end
+    if not IsValid(head) or not IsAnyPlayerNear(head:GetPos(), 2000) then return end
 
+    -- Prefer Metrostroi's native ASNP:Play() so announcements work on EVERY map automatically!
+    -- Note: in sys_81_71_asnp.lua, Play(true) = DEPARTURE ("Осторожно, двери закрываются!"), Play(false) = ARRIVAL!
+    if head.ASNP and head.ASNP.State == 7 and head.ASNP.Play and head.Announcer then
+        local arrived = isDeparture and true or false
+        local ann = head:GetNW2Int("Announcer", 1)
+        local ltbl = Metrostroi.ASNPSetup and Metrostroi.ASNPSetup[ann] and Metrostroi.ASNPSetup[ann][head.ASNP.Line or 1]
+        if istable(ltbl) then
+            for si, sEntry in ipairs(ltbl) do
+                if istable(sEntry) and sEntry[1] == station.stationIndex then
+                    head.ASNP.Station = si
+                    break
+                end
+            end
+        end
+        head.ASNP.Arrived = arrived
+        local ok = pcall(function()
+            head.ASNP:Play(arrived)
+        end)
+        if ok and head.Announcer.Schedule and #head.Announcer.Schedule > 0 then
+            return
+        end
+    end
+
+    -- Fallback for trains without ASNP or lite mode
     local sndFile = FindStationAnnounceFile(station.stationIndex, train.routeIndex, isDeparture)
     if not sndFile then return end
 
@@ -1279,7 +1311,7 @@ function MT.HandleDispatcherRequest(ply, rawText)
                         local toSig = sigPos - tPos
                         local distM = toSig:Length() * 0.01905
                         local movingTowardSig = (toSig:LengthSqr() > 1) and (toSig:GetNormalized():Dot(tHead:GetAngles():Forward()) > 0.35)
-                        if (distM < 140 or (distM < 320 and movingTowardSig)) and distM < aheadDist then
+                        if (distM < 55 or (distM < 110 and movingTowardSig)) and distM < aheadDist then
                             aheadTrain = t
                             aheadDist = distM
                         end
@@ -1475,14 +1507,22 @@ local function HandleTrafficCommand(ply, cmd, arg)
             MT.PrintToPlayer(ply, "Доступные режимы: real, lite")
         end
     elseif cmd == "model" and arg then
-        local m = string.lower(arg)
-        if m == "chura" or m == "nomernoy" or m == "mix" then
-            RunConsoleCommand("metrostroi_traffic_model", m)
-            timer.Simple(0.1, function() MT.RespawnTraffic() end)
-            MT.PrintToPlayer(ply, "Модель трафика изменена на: " .. m)
-        else
-            MT.PrintToPlayer(ply, "Доступные модели: chura, nomernoy, mix")
+        local m = string.lower(string.Trim(arg))
+        RunConsoleCommand("metrostroi_traffic_model", m)
+        timer.Simple(0.1, function() MT.RespawnTraffic() end)
+        MT.PrintToPlayer(ply, "Модель трафика изменена на: " .. m)
+    elseif cmd == "models" then
+        local installed = MT.GetInstalledTrains and MT.GetInstalledTrains() or {}
+        local names = {}
+        for _, info in ipairs(installed) do
+            table.insert(names, string.gsub(info.class, "^gmod_subway_", ""))
         end
+        MT.PrintToPlayer(ply, "Установленные составы (" .. #names .. "): " .. table.concat(names, ", "))
+    elseif cmd == "skin" then
+        local sk = string.Trim(arg or "")
+        RunConsoleCommand("metrostroi_traffic_skin_train", sk)
+        timer.Simple(0.1, function() MT.RespawnTraffic() end)
+        MT.PrintToPlayer(ply, sk ~= "" and ("Окраска кузова: " .. sk) or "Окраска кузова сброшена на стандартную.")
     elseif cmd == "incident" or cmd == "чп" then
         -- Trigger incident on nearest active train to player (or random)
         local best, bestD = nil, 1e18
