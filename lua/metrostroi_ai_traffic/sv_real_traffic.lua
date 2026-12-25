@@ -391,10 +391,10 @@ local function SetupRealTrainSystems(train)
                         if tr.isNearPlayer == false then
                             local now = CurTime()
                             if now < (self._aiNextFarThink or 0) then
-                                self:NextThink(now + 0.15)
+                                self:NextThink(now + 0.08)
                                 return true
                             end
-                            self._aiNextFarThink = now + 0.15
+                            self._aiNextFarThink = now + 0.08
                         end
                     end
                     local ret = origThink(self, ...)
@@ -757,7 +757,20 @@ function MT.SpawnRealTrain(routeIdx, startX)
     local kind, headClass, intClass, displayName = PickRealTrainClasses(MT.ConVars.Model:GetString())
     if not kind then return nil end
 
-    local wagCount = math.Clamp(MT.ConVars.Wagons:GetInt(), 3, 8)
+    local maxMapWagons = 8
+    local minPlatLen = 1e9
+    for _, plat in ipairs(ents.FindByClass("gmod_track_platform")) do
+        if IsValid(plat) and plat.PlatformStart and plat.PlatformEnd then
+            local lenM = plat.PlatformStart:Distance(plat.PlatformEnd) * 0.01905
+            if lenM >= 45 and lenM < minPlatLen then
+                minPlatLen = lenM
+            end
+        end
+    end
+    if minPlatLen < 1e8 then
+        maxMapWagons = math.Clamp(math.floor((minPlatLen + 3) / 19.5), 3, 8)
+    end
+    local wagCount = math.min(math.Clamp(MT.ConVars.Wagons:GetInt(), 3, 8), maxMapWagons)
     local routeNum = MT.NextRouteNum
     MT.NextRouteNum = (MT.NextRouteNum >= 89) and 10 or (MT.NextRouteNum + 1)
 
@@ -1065,10 +1078,10 @@ local function ApplyBogeyDrive(train, targetMS, emergencyBrake)
 
     -- Automatically compensate bogey force for server tickrate (66 tick = 1x, 33 tick = 2x, 22 tick = 3x!)
     -- Nomernoy (81-717/714) has lighter bogeys than Chura, so cap force slightly gentler to prevent curve derailments!
-    local tickScale = math.Clamp(engine.TickInterval() * 66, 1.0, 3.5)
+    local tickScale = math.Clamp(engine.TickInterval() * 66, 1.0, 3.0)
     local isChura = (train.kind == "chura")
-    local mForce = isChura and (26000 * tickScale) or (19500 * math.min(tickScale, 2.5))
-    local bForce = isChura and (145000 * math.min(tickScale, 2.2)) or (95000 * math.min(tickScale, 1.8))
+    local mForce = isChura and (22000 * math.min(tickScale, 2.2)) or (14000 * math.min(tickScale, 1.8))
+    local bForce = isChura and (120000 * math.min(tickScale, 1.8)) or (92000 * math.min(tickScale, 1.65))
 
     for i = 1, #train.wagons do
         local w = train.wagons[i]
@@ -1111,7 +1124,7 @@ local function IsTrainDerailed(train)
     for _, w in ipairs(train.wagons) do
         if IsValid(w) then
             local ang = w:GetAngles()
-            if math.abs(ang.r) > 16 or math.abs(ang.p) > 18 then
+            if math.abs(ang.r) > 20 or math.abs(ang.p) > 22 then
                 return true
             end
         end
@@ -1196,7 +1209,7 @@ function MT.ThinkRealTrains()
         elseif train.state ~= "coupling" then
             if IsTrainDerailed(train) then
                 train.derailSince = train.derailSince or now
-                if (now - train.derailSince) >= 1.5 then
+                if (now - train.derailSince) >= 2.5 then
                     ApplyBogeyDrive(train, 0, true)
                     local playerNear = false
                     for _, ply in ipairs(player.GetAll()) do
@@ -1370,7 +1383,9 @@ function MT.ThinkRealTrains()
             -- Running physically along track!
             local maxKMH = MT.ConVars.MaxSpeed:GetFloat()
             local sigKMH = MT.GetSignalSpeedLimitKMH(train)
-            local targetMS = math.min(maxKMH, sigKMH) / 3.6
+            -- Drive comfortably below the ARS limit (e.g. 62 km/h under 70, 72 under 80) for smoother braking & curve safety
+            local cruiseSigKMH = (sigKMH > 25) and (sigKMH - 8) or sigKMH
+            local targetMS = math.min(maxKMH, cruiseSigKMH) / 3.6
 
             -- Distance to any train ahead (AI or player)
             local distAhead = MT.GetDistanceToTrainAhead(train)

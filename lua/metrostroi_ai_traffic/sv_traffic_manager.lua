@@ -1407,6 +1407,53 @@ local function HandleTrafficCommand(ply, cmd, arg)
         MT.PrintToPlayer(ply, "Трафик выключен и убран с линии.")
     elseif cmd == "respawn" or cmd == "reset" then
         MT.RespawnTraffic()
+    elseif cmd == "tp" or cmd == "goto" then
+        if not IsValid(ply) then
+            MT.PrintToPlayer(ply, "Команда работает только из игры.")
+            return
+        end
+        local list = (MT.RealTrains and #MT.RealTrains > 0) and MT.RealTrains or MT.Trains or {}
+        if #list == 0 then
+            MT.PrintToPlayer(ply, "На линии нет активных составов.")
+            return
+        end
+        local target = nil
+        local num = tonumber(arg)
+        if num then
+            -- Match by route number (e.g. 10, 11) first, then by 1-based index (1, 2, 3...)
+            for _, tr in ipairs(list) do
+                if tonumber(tr.id) == num then target = tr; break end
+            end
+            if not target and list[num] then target = list[num] end
+        else
+            -- Cycle through trains on each `traffic tp`
+            ply._mtTpIdx = ((ply._mtTpIdx or 0) % #list) + 1
+            target = list[ply._mtTpIdx]
+        end
+        if not target or not target.wagons or not IsValid(target.wagons[1]) then
+            MT.PrintToPlayer(ply, "Состав не найден (всего на линии: " .. #list .. ").")
+            return
+        end
+        local head = target.wagons[1]
+        local seat = nil
+        for _, key in ipairs({"InstructorsSeat", "InstructorsSeat1", "InstructorsSeat2", "InstructorsSeat3"}) do
+            local s = head[key]
+            if IsValid(s) and not IsValid(s:GetDriver()) then
+                seat = s
+                break
+            end
+        end
+        if IsValid(seat) then
+            ply:ExitVehicle()
+            ply:SetPos(seat:GetPos())
+            ply:EnterVehicle(seat)
+            MT.PrintToPlayer(ply, string.format("Посадка в кресло помощника состава №%s (%d км/ч).", tostring(target.id or "?"), math.floor((target.speed or 0) * 3.6)))
+        else
+            local tpPos = head:LocalToWorld(Vector(0, 0, 95))
+            ply:SetPos(tpPos)
+            ply:SetEyeAngles((head:GetPos() - tpPos):Angle())
+            MT.PrintToPlayer(ply, string.format("Телепорт к составу №%s (%d км/ч) — свободное кресло не найдено.", tostring(target.id or "?"), math.floor((target.speed or 0) * 3.6)))
+        end
     elseif cmd == "count" and tonumber(arg) then
         local n = math.Clamp(math.floor(tonumber(arg)), 1, 12)
         RunConsoleCommand("metrostroi_traffic_count", tostring(n))
