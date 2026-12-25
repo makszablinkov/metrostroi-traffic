@@ -1,0 +1,39 @@
+name: Bug report / Сообщить о баге
+description: Проблема с трафиком, сходом с рельс, светофорами или составами
+labels: ["bug"]
+body:
+  - type: input
+    id: map
+    attributes:
+      label: Карта
+      placeholder: например, gm_metro_nsk_line_2_v6
+    validations:
+      required: true
+  - type: input
+    id: train
+    attributes:
+      label: Состав и кол-во составов
+      placeholder: например, 81-717 (Номерной), 4 × 5 вагонов
+    validations:
+      required: true
+  - type: dropdown
+    id: env
+    attributes:
+      label: Где запущено
+      options:
+        - Выделенный сервер (srcds_win64) + gm_turbostroi_x64
+        - Выделенный сервер (srcds_win64) без Turbostroi
+        - Одиночная игра
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Что произошло и как повторить
+      placeholder: Коротко опишите проблему
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Ошибки из консоли / скриншот (если есть)
