@@ -440,7 +440,7 @@ local function SetupRealTrainSystems(train)
                     if tr and not tr.removed then
                         -- Auto-detect 1/5 vs 2/6 ALS frequency system on ANY map!
                         if isLead and self.ALSCoil and self.ALSFreq then
-                            if (self.ALSCoil.F6 or 0) > 0 and self.ALSFreq.Value == 0 then
+                            if ((self.ALSCoil.F6 or 0) > 0 or (self.ALSCoil.F5 or 0) > 0) and self.ALSFreq.Value == 0 then
                                 self:TriggerInput("ALSFreqSet", 1)
                             end
                         end
@@ -1793,7 +1793,7 @@ end
                     -- Self-calculating braking curve tuned to our smooth, derail-free bogey brake force
                     local aBrake = (train.kind == "chura") and 0.58 or 0.48
                     local brakeZone = math.max(260, ((train.speed * train.speed) / (2 * aBrake)) + 65)
-                    if (stDist <= 2.2 and train.speed < 5.0) or (stoppingForRed and train.speed < 0.3 and stDist <= 28 and train.lastStationIdx ~= nextSt.stationIndex) then
+                    if (stDist <= 5.5) or (stoppingForRed and train.speed < 0.3 and stDist <= 28 and train.lastStationIdx ~= nextSt.stationIndex) then
                         train.currentStation = nextSt
                         train.lastStationIdx = nextSt.stationIndex
                         train.state = "stopping_at_station"

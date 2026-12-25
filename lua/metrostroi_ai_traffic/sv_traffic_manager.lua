@@ -87,53 +87,68 @@ function MT.DiscoverRoutes()
     MT.BuildStationNames()
 
     local pathStations = {}
+    local seenEnts = {}
+
+    local function AddPlatformToRoute(stIdx, platIdx, path, x1, x2, ent)
+        if not path or not IsValid(ent) or seenEnts[ent] then return end
+        seenEnts[ent] = true
+        local pid = path.id
+        pathStations[pid] = pathStations[pid] or {
+            path = path,
+            pathId = pid,
+            length = path.length or (path[#path] and path[#path].x) or 0,
+            stations = {},
+        }
+
+        local forward = (x2 >= x1)
+        -- Offset so the lead car nose stops dead-level with the platform stop marker ("рейка")
+        local stopX = forward and (math.max(x1, x2) - 8.5) or (math.min(x1, x2) + 8.5)
+        local midX = (x1 + x2) * 0.5
+
+        -- Determine which side the platform is on relative to train travel direction
+        local pCenter = ent:GetPos()
+        local trackPos, trackDir = Metrostroi.GetTrackPosition(path, midX)
+        local side = "left"
+        if trackPos and trackDir then
+            local travelDir = forward and trackDir or -trackDir
+            local rightVec = travelDir:Cross(Vector(0, 0, 1)):GetNormalized()
+            local toPlat = (pCenter - trackPos):Dot(rightVec)
+            side = (toPlat >= 0) and "right" or "left"
+        elseif ent.InvertSides then
+            side = "right"
+        end
+
+        table.insert(pathStations[pid].stations, {
+            stationIndex = stIdx,
+            platformIndex = platIdx,
+            name = MT.GetStationName(stIdx),
+            xStart = x1,
+            xEnd = x2,
+            stopX = stopX,
+            midX = midX,
+            forward = forward,
+            side = side,
+            ent = ent,
+            isLast = ent.PlatformLast and true or false,
+        })
+    end
 
     for stIdx, platforms in pairs(Metrostroi.Stations) do
         for platIdx, pdata in pairs(platforms) do
             if istable(pdata) and pdata.node_start and pdata.node_start.path and IsValid(pdata.ent) then
-                local path = pdata.node_start.path
-                local pid = path.id
-                pathStations[pid] = pathStations[pid] or {
-                    path = path,
-                    pathId = pid,
-                    length = path.length or (path[#path] and path[#path].x) or 0,
-                    stations = {},
-                }
+                AddPlatformToRoute(stIdx, platIdx, pdata.node_start.path, pdata.x_start or 0, pdata.x_end or pdata.x_start or 0, pdata.ent)
+            end
+        end
+    end
 
-                local x1 = pdata.x_start or 0
-                local x2 = pdata.x_end or x1
-                local forward = (x2 >= x1)
-                -- Offset so the lead car nose stops dead-level with the platform stop marker ("рейка")
-                local stopX = forward and (math.max(x1, x2) - 8.5) or (math.min(x1, x2) + 8.5)
-                local midX = (x1 + x2) * 0.5
-
-                -- Determine which side the platform is on relative to train travel direction
-                local ent = pdata.ent
-                local pCenter = ent:GetPos()
-                local trackPos, trackDir = Metrostroi.GetTrackPosition(path, midX)
-                local side = "left"
-                if trackPos and trackDir then
-                    local travelDir = forward and trackDir or -trackDir
-                    local rightVec = travelDir:Cross(Vector(0, 0, 1)):GetNormalized()
-                    local toPlat = (pCenter - trackPos):Dot(rightVec)
-                    side = (toPlat >= 0) and "right" or "left"
-                elseif ent.InvertSides then
-                    side = "right"
-                end
-
-                table.insert(pathStations[pid].stations, {
-                    stationIndex = stIdx,
-                    platformIndex = platIdx,
-                    name = MT.GetStationName(stIdx),
-                    xStart = x1,
-                    xEnd = x2,
-                    stopX = stopX,
-                    midX = midX,
-                    forward = forward,
-                    side = side,
-                    ent = ent,
-                    isLast = ent.PlatformLast and true or false,
-                })
+    -- Also scan raw gmod_track_platform entities to catch map bugs where two platforms share the same PlatformIndex
+    -- (e.g. Berezovaya Rosha on gm_metro_nsk_line_2_v6, where both tracks have PlatformIndex=2 and overwrite each other!)
+    for _, ent in ipairs(ents.FindByClass("gmod_track_platform")) do
+        if IsValid(ent) and not seenEnts[ent] and ent.PlatformStart and ent.PlatformEnd and ent.StationIndex then
+            local ps = Metrostroi.GetPositionOnTrack(ent.PlatformStart)
+            local pe = Metrostroi.GetPositionOnTrack(ent.PlatformEnd)
+            if ps and ps[1] and pe and pe[1] and ps[1].path and ps[1].path == pe[1].path then
+                AddPlatformToRoute(ent.StationIndex, ent.PlatformIndex or 1, ps[1].path, ps[1].x or 0, pe[1].x or 0, ent)
             end
         end
     end
