@@ -1,0 +1,11 @@
+name: Feature request / Идея
+description: Предложить улучшение, новую карту или функцию
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Что хочется добавить или улучшить
+      placeholder: Опишите идею в паре предложений
+    validations:
+      required: true
