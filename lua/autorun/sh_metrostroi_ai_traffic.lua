@@ -110,12 +110,18 @@ MetrostroiTraffic.PassengerModels = {
     "models/Humans/Group01/female_06.mdl",
 }
 
--- Universal Metrostroi train & skin discovery (works on ANY server with ANY train pack!)
+-- Officially supported Metrostroi trains (Nomernoy & Rusich only)
+MetrostroiTraffic.AllowedTrains = {
+    ["gmod_subway_81-717_mvm"] = true,
+    ["gmod_subway_81-7401"]    = true,
+    ["gmod_subway_81-7404"]    = true,
+}
+
 function MetrostroiTraffic.GetInstalledTrains()
     local list = {}
     for cls, stored in pairs(scripted_ents.GetList()) do
         local t = stored and stored.t
-        if t and t.Spawner and string.StartWith(cls, "gmod_subway_") then
+        if t and t.Spawner and MetrostroiTraffic.AllowedTrains[cls] then
             local name = t.PrintName
             if not name or name == "" then
                 name = string.gsub(cls, "^gmod_subway_", "")

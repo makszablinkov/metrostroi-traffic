@@ -1523,16 +1523,30 @@ local function HandleTrafficCommand(ply, cmd, arg)
         end
     elseif cmd == "model" and arg then
         local m = string.lower(string.Trim(arg))
-        RunConsoleCommand("metrostroi_traffic_model", m)
-        timer.Simple(0.1, function() MT.RespawnTraffic() end)
-        MT.PrintToPlayer(ply, "Модель трафика изменена на: " .. m)
+        local allowedModels = {
+            nomernoy = "nomernoy",
+            ["81-717_mvm"] = "nomernoy",
+            ["81-7401"] = "81-7401",
+            ["81-740.1"] = "81-7401",
+            ["81-7404"] = "81-7404",
+            ["81-740.4"] = "81-7404",
+        }
+        local resolved = allowedModels[m]
+        if resolved then
+            RunConsoleCommand("metrostroi_traffic_model", resolved)
+            timer.Simple(0.1, function() MT.RespawnTraffic() end)
+            MT.PrintToPlayer(ply, "Модель трафика изменена на: " .. resolved)
+        else
+            MT.PrintToPlayer(ply, "Поддерживаются только: nomernoy, 81-7401, 81-7404")
+        end
     elseif cmd == "models" then
         local installed = MT.GetInstalledTrains and MT.GetInstalledTrains() or {}
         local names = {}
         for _, info in ipairs(installed) do
-            table.insert(names, string.gsub(info.class, "^gmod_subway_", ""))
+            local shortName = string.gsub(info.class, "^gmod_subway_", "")
+            table.insert(names, shortName)
         end
-        MT.PrintToPlayer(ply, "Установленные составы (" .. #names .. "): " .. table.concat(names, ", "))
+        MT.PrintToPlayer(ply, "Поддерживаемые составы (" .. #names .. "): " .. table.concat(names, ", "))
     elseif cmd == "skin" then
         local sk = string.Trim(arg or "")
         RunConsoleCommand("metrostroi_traffic_skin_train", sk)
