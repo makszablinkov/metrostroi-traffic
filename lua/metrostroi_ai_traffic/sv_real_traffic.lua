@@ -1206,6 +1206,16 @@ local function ApplyBogeyDrive(train, targetMS, emergencyBrake)
         brakeCyl = 0
     end
 
+    -- Rate-limit motor & brake transitions so server micro-stutters NEVER slam Havok bogeys off the rails!
+    local prevM = train.smoothMotorPower or 0
+    local prevB = train.smoothBrakeCyl or 0
+    local maxStepM = (motorPower > prevM) and 0.07 or 0.14
+    local maxStepB = emergencyBrake and 0.45 or ((brakeCyl > prevB) and 0.18 or 0.22)
+    motorPower = math.Clamp(motorPower, prevM - maxStepM, prevM + maxStepM)
+    brakeCyl   = math.Clamp(brakeCyl,   prevB - maxStepB, prevB + maxStepB)
+    train.smoothMotorPower = motorPower
+    train.smoothBrakeCyl   = brakeCyl
+
     local lead = train.wagons[1]
     if not IsValid(lead) then return end
     local travelFwd = lead:GetAngles():Forward()
@@ -1253,12 +1263,11 @@ local function ApplyBogeyDrive(train, targetMS, emergencyBrake)
     train.smoothAsyncState = Lerp(0.45, train.smoothAsyncState or 0, tgtState)
     train.smoothAsyncCurr  = Lerp(0.45, train.smoothAsyncCurr or 0, tgtCurr)
 
-    -- Automatically compensate bogey force for server tickrate (66 tick = 1x, 33 tick = 2x, 22 tick = 3x!)
-    -- Nomernoy (81-717/714) has lighter bogeys than Chura, so cap force slightly gentler to prevent curve derailments!
-    local tickScale = math.Clamp(engine.TickInterval() * 66, 1.0, 3.0)
+    -- Gentle, tickrate-stable bogey forces (never over-multiply on 22-tick Havok steps!)
+    local tickScale = math.Clamp(engine.TickInterval() * 66, 1.0, 2.5)
     local isChura = (train.kind == "chura")
-    local mForce = isChura and (22000 * math.min(tickScale, 2.2)) or (14000 * math.min(tickScale, 1.8))
-    local bForce = isChura and (120000 * math.min(tickScale, 1.8)) or (92000 * math.min(tickScale, 1.65))
+    local mForce = isChura and (20000 * math.min(tickScale, 1.75)) or (12500 * math.min(tickScale, 1.35))
+    local bForce = isChura and (105000 * math.min(tickScale, 1.5)) or (76000 * math.min(tickScale, 1.35))
 
     for i = 1, #train.wagons do
         local w = train.wagons[i]
@@ -1336,6 +1345,43 @@ hook.Add("CanPlayerEnterVehicle", "MetrostroiAITraffic_BlockDriverSeat", functio
     end
 end)
 
+local function GetCurveSpeedLimitKMH(train, maxKMH)
+    local now = CurTime()
+    if train._cachedCurveKMH and now < (train._nextCurveCheck or 0) then
+        return train._cachedCurveKMH
+    end
+    train._nextCurveCheck = now + 0.30
+
+    local lim = maxKMH
+    local r = train.route
+    if r and r.path and train.x and Metrostroi and Metrostroi.GetTrackPosition then
+        local len = r.length or 1000
+        local x0 = math.Clamp(train.x, 20, len - 20)
+        local x1 = math.Clamp(train.x + (train.dir or 1) * 35, 20, len - 20)
+        local x2 = math.Clamp(train.x + (train.dir or 1) * 85, 20, len - 20)
+        local _, d0 = Metrostroi.GetTrackPosition(r.path, x0)
+        local _, d1 = Metrostroi.GetTrackPosition(r.path, x1)
+        local _, d2 = Metrostroi.GetTrackPosition(r.path, x2)
+        if d0 and d1 and d2 then
+            local v0 = Vector(d0.x, d0.y, 0):GetNormalized()
+            local v1 = Vector(d1.x, d1.y, 0):GetNormalized()
+            local v2 = Vector(d2.x, d2.y, 0):GetNormalized()
+            local a1 = math.deg(math.acos(math.Clamp(v0:Dot(v1), -1, 1)))
+            local a2 = math.deg(math.acos(math.Clamp(v0:Dot(v2), -1, 1)))
+            if a1 > 14 then
+                lim = math.min(lim, 40)
+            elseif a1 > 8 then
+                lim = math.min(lim, 50)
+            elseif a2 > 26 then
+                lim = math.min(lim, 48)
+            end
+        end
+    end
+
+    train._cachedCurveKMH = lim
+    return lim
+end
+
 function MT.ThinkRealTrains()
     if #MT.RealTrains == 0 then return end
     local now = CurTime()
@@ -1396,6 +1442,34 @@ local function EnsureRealRespawn(rIdx, sx, fixedId)
         end
     end)
 end
+
+        -- Clean derailment cleanup: if a train ever derails, stop it and remove/respawn after 30s with the same route number
+        if train.state == "derailed" then
+            ApplyBogeyDrive(train, 0, true)
+            if now >= (train.stateTimer or 0) then
+                local rIdx = train.routeIndex
+                local r = train.route
+                local rawX = (r.dir == 1) and (r.minX + 160) or (r.maxX - 160)
+                local sx = MT.FindSafeStraightSpawnX and MT.FindSafeStraightSpawnX(r, rawX, #train.wagons) or rawX
+                local oldId = train.id
+                MT.RemoveRealTrain(train)
+                table.remove(MT.RealTrains, idx)
+                EnsureRealRespawn(rIdx, sx, oldId)
+            end
+            continue
+        elseif train.state ~= "coupling" then
+            if IsTrainDerailed(train) then
+                train.derailSince = train.derailSince or now
+                if (now - train.derailSince) >= 2.0 then
+                    ApplyBogeyDrive(train, 0, true)
+                    train.state = "derailed"
+                    train.stateTimer = now + 30
+                    continue
+                end
+            else
+                train.derailSince = nil
+            end
+        end
 
         if train.state == "coupling" then
             if now >= train.stateTimer then
@@ -1537,9 +1611,10 @@ end
             -- Running physically along track!
             local maxKMH = MT.ConVars.MaxSpeed:GetFloat()
             local sigKMH = MT.GetSignalSpeedLimitKMH(train)
-            -- Drive comfortably below the ARS limit (e.g. 62 km/h under 70, 72 under 80) for smoother braking & curve safety
+            -- Drive comfortably below the ARS limit (e.g. 62 km/h under 70, 72 under 80) + auto slow-down for curves!
             local cruiseSigKMH = (sigKMH > 25) and (sigKMH - 8) or sigKMH
-            local targetMS = math.min(maxKMH, cruiseSigKMH) / 3.6
+            local curveKMH = GetCurveSpeedLimitKMH(train, maxKMH)
+            local targetMS = math.min(maxKMH, cruiseSigKMH, curveKMH) / 3.6
 
             -- Distance to any train ahead (AI or player)
             local distAhead = MT.GetDistanceToTrainAhead(train)
@@ -1715,10 +1790,9 @@ end
                         end
                     end
 
-                    -- Self-calculating braking curve for ANY train & speed:
-                    -- enters platform briskly (~35-42 km/h) and nails the stop marker cleanly without crawling or overshooting!
-                    local aBrake = (train.kind == "chura") and 0.72 or 0.65
-                    local brakeZone = math.max(240, ((train.speed * train.speed) / (2 * aBrake)) + 55)
+                    -- Self-calculating braking curve tuned to our smooth, derail-free bogey brake force
+                    local aBrake = (train.kind == "chura") and 0.58 or 0.48
+                    local brakeZone = math.max(260, ((train.speed * train.speed) / (2 * aBrake)) + 65)
                     if (stDist <= 2.2 and train.speed < 5.0) or (stoppingForRed and train.speed < 0.3 and stDist <= 28 and train.lastStationIdx ~= nextSt.stationIndex) then
                         train.currentStation = nextSt
                         train.lastStationIdx = nextSt.stationIndex
