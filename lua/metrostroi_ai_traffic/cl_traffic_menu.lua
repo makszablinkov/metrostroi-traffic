@@ -414,3 +414,10 @@ timer.Create("MetrostroiAITraffic_ClientLOD", 1.0, 0, function()
         end
     end
 end)
+
+-- Ensure Metrostroi's client-side train-body init starts even if the player uses !traffic tp before pressing WASD
+timer.Simple(2, function()
+    if MetrostroiStarted == nil then
+        MetrostroiStarted = RealTime() - 9.5
+    end
+end)

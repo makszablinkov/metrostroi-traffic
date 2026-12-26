@@ -101,8 +101,9 @@ function MT.DiscoverRoutes()
         }
 
         local forward = (x2 >= x1)
-        -- Offset so the lead car nose stops dead-level with the platform stop marker ("рейка")
-        local stopX = forward and (math.max(x1, x2) - 8.5) or (math.min(x1, x2) + 8.5)
+        -- Initial stopX (re-aligned to route.dir after majority vote below!)
+        local markerX = forward and math.max(x1, x2) or math.min(x1, x2)
+        local stopX = forward and (markerX - 8.5) or (markerX + 8.5)
         local midX = (x1 + x2) * 0.5
 
         -- Determine which side the platform is on relative to train travel direction
@@ -124,6 +125,7 @@ function MT.DiscoverRoutes()
             name = MT.GetStationName(stIdx),
             xStart = x1,
             xEnd = x2,
+            markerX = markerX,
             stopX = stopX,
             midX = midX,
             forward = forward,
@@ -164,14 +166,32 @@ function MT.DiscoverRoutes()
             end
             r.dir = (fwdVotes >= bwdVotes) and 1 or -1
 
+            -- Align every station's stop marker ("рейка") strictly to the route's true travel direction r.dir
+            -- (fixes maps where a single platform has xStart/xEnd flipped!), and snap to PA stop markers if present
+            local paMarkers = ents.FindByClass("gmod_track_pa_marker")
+            for _, st in ipairs(r.stations) do
+                local mX = (r.dir == 1) and math.max(st.xStart, st.xEnd) or math.min(st.xStart, st.xEnd)
+                for _, pm in ipairs(paMarkers) do
+                    if IsValid(pm) and pm.TrackPosition and pm.TrackPosition.path == r.path then
+                        local px = pm.TrackPosition.x
+                        if px and math.abs(px - mX) <= 12 then
+                            mX = px
+                            break
+                        end
+                    end
+                end
+                st.markerX = mX
+                st.stopX = mX - r.dir * 8.5
+            end
+
             -- Sort stations along direction of travel
             table.sort(r.stations, function(a, b)
                 if r.dir == 1 then return a.stopX < b.stopX else return a.stopX > b.stopX end
             end)
 
-            -- Compute usable min/max x
-            r.minX = math.max(90, math.min(r.stations[1].stopX, r.stations[#r.stations].stopX) - 20)
-            r.maxX = math.min((r.length or 5000) - 90, math.max(r.stations[1].stopX, r.stations[#r.stations].stopX) + 20)
+            -- Compute usable min/max x (never clamp BEFORE a terminal platform's stopX!)
+            r.minX = math.max(12, math.min(r.stations[1].stopX, r.stations[#r.stations].stopX) - 18)
+            r.maxX = math.min((r.length or 5000) - 12, math.max(r.stations[1].stopX, r.stations[#r.stations].stopX) + 18)
             table.insert(candidates, r)
         end
     end
@@ -697,7 +717,7 @@ function MT.GetNextRedSignal(train)
     local forwardBool = (dir == 1)
     local noseX = train.x + dir * 9.5 -- front bumper of lead car
 
-    local bestDist = 220
+    local bestDist = 320
     local bestName = nil
     local bestInvation = false
     local bestSig = nil
@@ -735,9 +755,20 @@ end
 
 function MT.GetNextStation(train)
     local best, bestDist = nil, 99999
+    local head = train.wagons and train.wagons[1]
+    local noseOffset = train.noseOffsetMeters
+    if not noseOffset and IsValid(head) then
+        local maxs = head:OBBMaxs()
+        noseOffset = (maxs and maxs.x and maxs.x > 100) and math.Clamp(maxs.x * 0.01905, 6.0, 10.5) or 8.8
+        train.noseOffsetMeters = noseOffset
+    end
+    noseOffset = noseOffset or 8.8
+    local noseX = train.x + train.dir * noseOffset
+
     for _, st in ipairs(train.route.stations) do
-        local d = (st.stopX - train.x) * train.dir
-        if d > -2 and d < bestDist then
+        local mX = st.markerX or (st.stopX + train.dir * 8.5)
+        local d = (mX - noseX) * train.dir
+        if d > -4.5 and d < bestDist then
             if not (train.lastStationIdx == st.stationIndex and d < 40) then
                 best = st
                 bestDist = d

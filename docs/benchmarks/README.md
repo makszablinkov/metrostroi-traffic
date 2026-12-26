@@ -38,7 +38,10 @@
 | [`gm_metro_kalinin_v3`](https://steamcommunity.com/sharedfiles/filedetails/?id=2269381092) | Стабильно | **48–79 FPS** | ~21–22 | `81-717` (`comparison.gif`) |
 | [`gm_metro_nekrasovskaya_line_v6`](https://steamcommunity.com/sharedfiles/filedetails/?id=2091799900) | Стабильно | **47–68 FPS** | ~21–22 | — |
 | [`gm_metro_nsk_line_2_v6`](https://steamcommunity.com/sharedfiles/filedetails/?id=2033749116) | Стабильно | **55–81 FPS** | **22** | — |
+| [`gm_smr_1993`](https://steamcommunity.com/sharedfiles/filedetails/?id=2075107715) | Стабильно | **46–72 FPS** | ~21–22 | Основная линия Кировская ↔ Гагаринская (без ветки Юнгородок) |
 | [`gm_metro_mosldl_v1`](https://steamcommunity.com/sharedfiles/filedetails/?id=2000470033) / `v1m` | Не рекомендуется | *(~40–55 FPS)* | **~21** | Проблемы с коллайдерами путей самой карты |
+| [`gm_metro_tkl_v1`](https://steamcommunity.com/sharedfiles/filedetails/?id=3525274686) | Не рекомендуется | **53–78 FPS** | **~21** | Проблемная кривая у Выхино (сход даже на 35 км/ч) |
+| [`gm_zamoscvorescya_line_do_orehovo`](https://steamcommunity.com/sharedfiles/filedetails/?id=3472975074) | Не рекомендуется | **47–79 FPS** | ~21–22 | 100% сход на перегоне Домодедовская → Красногвардейская (криво собран участок самой карты) |
 
 > **Примечание:** везде тестировалось по **4 состава × максимальное кол-во вагонов на карте** — это оптимальное и рекомендуемое количество, если хотите видеть трафик часто и без лишней нагрузки.
 >

@@ -1176,6 +1176,34 @@ function MT.SpawnRealTrain(routeIdx, startX, skipStations, fixedRouteNum)
         ent.FrontAutoCouple = (i > 1 and i < wagCount)
         ent.RearAutoCouple = true
         ent.IgnoreEngine = true
+
+        -- Unified 81-717.5 (ЛВЗ, маска 1-4-1, АРС Тип 1, кран 334, новые сиденья) + единые дефолтные окраски на все поезда
+        if cls == "gmod_subway_81-717_mvm" or cls == "gmod_subway_81-714_mvm" then
+            ent.CustomSettings = true
+            ent:SetNW2Int("Type", 2)       -- 81-717.5
+            ent:SetNW2Int("BodyType", 2)   -- ЛВЗ
+            ent:SetNW2Int("MaskType", 3)   -- 1-4-1 (4 фары в центре)
+            ent:SetNW2Int("Cran", 1)       -- 334
+            ent:SetNW2Int("SeatType", 3)   -- Новые сиденья
+            ent:SetNW2Int("ARSType", 2)    -- Панель АРС: Тип 1
+            ent:SetNW2Int("LampType", 1)   -- Случайно
+            ent:SetNW2Int("RingType", 1)   -- Случайно
+            ent:SetNW2Int("BPSNType", 1)   -- Случайно
+            ent:SetNW2Bool("HasMezhvag", false)
+            ent:SetNW2Bool("wifi_antenna", false)
+            ent:SetNW2Bool("Flipper_antenna", false)
+
+            -- Единая дефолтная окраска кузова, салона и кабины на все поезда и вагоны
+            local skins = Metrostroi and Metrostroi.Skins
+            local defBody = (skins and skins.train and skins.train["Def_717MSKClassic1"]) and "Def_717MSKClassic1" or ""
+            local defPass = (skins and skins.pass and skins.pass["Def_717MSKWhite"]) and "Def_717MSKWhite" or ""
+            local defCab  = (skins and skins.cab and skins.cab["blue_classic"]) and "blue_classic"
+                or ((skins and skins.cab and skins.cab["Def_ClassicG"]) and "Def_ClassicG" or "")
+            if defBody ~= "" then ent:SetNW2String("Texture", defBody) end
+            if defPass ~= "" then ent:SetNW2String("PassTexture", defPass) end
+            if defCab ~= ""  then ent:SetNW2String("CabTexture", defCab) end
+        end
+
         if ent.TrainSpawnerUpdate then
             pcall(function() ent:TrainSpawnerUpdate() end)
         end
@@ -1270,6 +1298,11 @@ local function ApplyBogeyDrive(train, targetMS, emergencyBrake)
     local motorPower = 0
     local brakeCyl = 0
 
+    local lead = train.wagons[1]
+    if not IsValid(lead) then return end
+    local fwdZ = lead:GetAngles():Forward().z -- positive fwdZ = climbing uphill!
+    local uphillBoost = (fwdZ > 0.012) and math.Clamp(fwdZ * 10.0, 0, 0.35) or 0
+
     if emergencyBrake then
         motorPower = 0
         brakeCyl = 3.8
@@ -1277,28 +1310,33 @@ local function ApplyBogeyDrive(train, targetMS, emergencyBrake)
     elseif targetMS <= 0.1 and curMS < 0.6 then
         -- Hold firmly once nearly stopped (no squeal at 0 km/h)
         motorPower = 0
-        brakeCyl = 2.0
+        brakeCyl = 2.6
         train.accelRamp = 0
     elseif targetMS <= 0.1 then
         -- Smooth progressive final stop (no violent emergency slam!)
         motorPower = 0
-        brakeCyl = math.Clamp(curMS * 0.45, 0.8, 1.85)
+        brakeCyl = math.Clamp(curMS * 0.85, 1.4, 3.0)
         train.accelRamp = 0
-    elseif err > 0.35 then
-        -- Smooth, realistic Moscow Metro acceleration (~1.0 m/s²), with gentle breakaway torque from standstill
+    elseif err > ((targetMS < 2.5) and 0.15 or 0.35) then
+        -- Smooth, crisp Moscow Metro acceleration (~1.0 m/s²), with automatic uphill grade boost so trains never sluggishly crawl out of stations!
         train.accelRamp = math.min(1, (train.accelRamp or 0) + 0.18)
-        local maxPwr = (curMS < 1.2) and 0.85 or 0.58
-        local rawPower = math.Clamp(err * 0.14, 0.14, maxPwr)
+        local maxPwr = (targetMS < 2.5) and (0.45 + uphillBoost * 0.5) or (((curMS < 3.0) and 0.90 or 0.80) + uphillBoost)
+        maxPwr = math.min(maxPwr, 1.0)
+        local rawPower = math.Clamp(err * 0.18 + uphillBoost * 0.6, 0.16, maxPwr)
         motorPower = rawPower * (0.40 + 0.60 * train.accelRamp)
         brakeCyl = 0
-    elseif err < -0.25 then
-        -- Smooth electrodynamic braking at speed; stronger proportional final-stop braking near stations/signals so 6-car trains NEVER overshoot!
+    elseif err < ((targetMS < 2.8) and -0.10 or -0.20) then
+        -- Closed-loop service braking with plenty of headroom (up to 3.0 bar, smoothly rate-limited) so heavy trains NEVER fall behind the braking curve!
         motorPower = 0
-        local maxCyl = (targetMS < 4.0) and 2.1 or 0.95
-        brakeCyl = math.Clamp((-err) * 0.45, 0.35, maxCyl)
+        if targetMS < 2.8 then
+            brakeCyl = math.Clamp((-err) * 1.15, 0.60, 3.0)
+        else
+            local maxCyl = (targetMS < 7.0) and 2.8 or 2.4
+            brakeCyl = math.Clamp((-err) * 0.75, 0.40, maxCyl)
+        end
         train.accelRamp = 0
     else
-        motorPower = 0.04
+        motorPower = (targetMS < 1.0) and 0.02 or 0.04
         brakeCyl = 0
     end
 
@@ -1306,7 +1344,7 @@ local function ApplyBogeyDrive(train, targetMS, emergencyBrake)
     local prevM = train.smoothMotorPower or 0
     local prevB = train.smoothBrakeCyl or 0
     local maxStepM = (motorPower > prevM) and 0.07 or 0.14
-    local maxStepB = emergencyBrake and 0.45 or ((brakeCyl > prevB) and 0.18 or 0.22)
+    local maxStepB = emergencyBrake and 0.45 or ((brakeCyl > prevB) and 0.25 or 0.28)
     motorPower = math.Clamp(motorPower, prevM - maxStepM, prevM + maxStepM)
     brakeCyl   = math.Clamp(brakeCyl,   prevB - maxStepB, prevB + maxStepB)
     train.smoothMotorPower = motorPower
@@ -1457,21 +1495,25 @@ local function GetCurveSpeedLimitKMH(train, maxKMH)
         local x0 = math.Clamp(train.x, 20, len - 20)
         local x1 = math.Clamp(train.x + (train.dir or 1) * 35, 20, len - 20)
         local x2 = math.Clamp(train.x + (train.dir or 1) * 85, 20, len - 20)
+        local x3 = math.Clamp(train.x + (train.dir or 1) * 135, 20, len - 20)
         local _, d0 = Metrostroi.GetTrackPosition(r.path, x0)
         local _, d1 = Metrostroi.GetTrackPosition(r.path, x1)
         local _, d2 = Metrostroi.GetTrackPosition(r.path, x2)
-        if d0 and d1 and d2 then
+        local _, d3 = Metrostroi.GetTrackPosition(r.path, x3)
+        if d0 and d1 and d2 and d3 then
             local v0 = Vector(d0.x, d0.y, 0):GetNormalized()
             local v1 = Vector(d1.x, d1.y, 0):GetNormalized()
             local v2 = Vector(d2.x, d2.y, 0):GetNormalized()
+            local v3 = Vector(d3.x, d3.y, 0):GetNormalized()
             local a1 = math.deg(math.acos(math.Clamp(v0:Dot(v1), -1, 1)))
             local a2 = math.deg(math.acos(math.Clamp(v0:Dot(v2), -1, 1)))
-            if a1 > 18 then
+            local a3 = math.deg(math.acos(math.Clamp(v1:Dot(v3), -1, 1)))
+            if a1 > 26 or a2 > 54 then
                 lim = math.min(lim, 45)
-            elseif a1 > 12 then
-                lim = math.min(lim, 56)
-            elseif a2 > 34 then
-                lim = math.min(lim, 55)
+            elseif a1 > 18 or a3 > 48 then
+                lim = math.min(lim, 50)
+            elseif a1 > 13 or a2 > 38 then
+                lim = math.min(lim, 58)
             end
         end
     end
@@ -1480,8 +1522,33 @@ local function GetCurveSpeedLimitKMH(train, maxKMH)
     return lim
 end
 
+util.AddNetworkString("MetrostroiTraffic_TabSync")
+
+local function BroadcastTabData(jsonStr)
+    MT._lastTabJSON = jsonStr or ""
+    net.Start("MetrostroiTraffic_TabSync")
+        net.WriteString(MT._lastTabJSON)
+    net.Broadcast()
+end
+
+hook.Add("PlayerInitialSpawn", "MetrostroiTraffic_SyncTabOnJoin", function(ply)
+    timer.Simple(3, function()
+        if IsValid(ply) and MT._lastTabJSON and MT._lastTabJSON ~= "" then
+            net.Start("MetrostroiTraffic_TabSync")
+                net.WriteString(MT._lastTabJSON)
+            net.Send(ply)
+        end
+    end)
+end)
+
 function MT.ThinkRealTrains()
-    if #MT.RealTrains == 0 then return end
+    if #MT.RealTrains == 0 then
+        if MT._hadTabData then
+            MT._hadTabData = false
+            BroadcastTabData("")
+        end
+        return
+    end
     local now = CurTime()
     -- Run AI driver logic at 10 Hz (0.10s) instead of 66 Hz: 6.6x less main-thread CPU & zero LuaJIT GC spikes!
     if now < (MT.NextRealThink or 0) then return end
@@ -1709,8 +1776,8 @@ end
             -- Running physically along track!
             local maxKMH = MT.ConVars.MaxSpeed:GetFloat()
             local sigKMH = MT.GetSignalSpeedLimitKMH(train)
-            -- Drive comfortably below the ARS limit (e.g. 62 km/h under 70, 72 under 80) + auto slow-down for curves!
-            local cruiseSigKMH = (sigKMH > 25) and (sigKMH - 8) or sigKMH
+            -- Drive comfortably below the ARS limit (e.g. 64 km/h under 70, 74 under 80) + auto slow-down for curves!
+            local cruiseSigKMH = (sigKMH > 25) and (sigKMH - 6) or sigKMH
             local curveKMH = GetCurveSpeedLimitKMH(train, maxKMH)
             local targetMS = math.min(maxKMH, cruiseSigKMH, curveKMH) / 3.6
 
@@ -1738,7 +1805,7 @@ end
                     stoppingForRed = true
                     train.waitingRedSignal = redName
                 else
-                    local redTarget = math.sqrt(2 * 0.58 * math.max(0, redDist - 15.5))
+                    local redTarget = math.sqrt(2 * 0.30 * math.max(0, redDist - 16.5))
                     targetMS = math.min(targetMS, redTarget)
                     if redDist < 28 then train.waitingRedSignal = redName end
                 end
@@ -1986,32 +2053,38 @@ end
                         end
                     end
 
-                    -- Self-calculating braking curve tuned to our smooth, derail-free bogey brake force
-                    local aBrake = (train.kind == "chura") and 0.56 or 0.44
-                    local brakeZone = math.max(270, ((train.speed * train.speed) / (2 * aBrake)) + 70)
-                    if (stDist <= 6.5) or (stoppingForRed and train.speed < 0.3 and stDist <= 28 and train.lastStationIdx ~= nextSt.stationIndex) then
+                    -- Closed-loop precision braking ("ПрОст"): tracks EXACT front nose-to-marker distance (stDist)
+                    -- all the way down to 0.40m at ~1.2 km/h so every train stops dead-level with the рейка (±0.2m)!
+                    local aBrake = (train.kind == "chura") and 0.38 or 0.30
+                    local brakeZone = math.max(360, ((train.speed * train.speed) / (2 * aBrake)) + 90)
+                    if (stDist <= 0.40) or (stoppingForRed and train.speed < 0.3 and stDist <= 28 and train.lastStationIdx ~= nextSt.stationIndex) then
                         train.currentStation = nextSt
                         train.lastStationIdx = nextSt.stationIndex
                         train.state = "stopping_at_station"
-                        train.stateTimer = now + 8.0
+                        train.stateTimer = now + 5.0
                         ApplyBogeyDrive(train, 0, false)
                         continue
+                    elseif stDist <= 12.0 then
+                        -- Phase 2: closed-loop proportional glide right up to the stop marker (never overshoots or stops 5m short!)
+                        local glideTarget = math.Clamp(stDist * 0.52, 0.32, 3.6)
+                        targetMS = math.min(targetMS, glideTarget)
                     elseif stDist < brakeZone then
-                        local stTarget = math.sqrt(2 * aBrake * math.max(0, stDist - 2.5))
-                        targetMS = math.min(targetMS, (stDist > 4.5) and math.max(0.55, stTarget) or stTarget)
+                        -- Phase 1: smooth deceleration curve into the 12m precision glide window
+                        local stTarget = math.sqrt(2 * aBrake * math.max(0, stDist - 0.5))
+                        targetMS = math.min(targetMS, stTarget)
                     end
                 end
             end
 
-            -- End of line turnback
+            -- End of line turnback (only trigger AFTER stopping at the terminal station, never mid-platform!)
             local endDist = (train.dir == 1) and (train.route.maxX - train.x) or (train.x - train.route.minX)
-            if endDist <= 25 then
+            if not nextSt and endDist <= 30 then
                 train.state = "turnback"
                 train.stateTimer = now + 40
                 ApplyBogeyDrive(train, 0, false)
                 continue
-            elseif endDist < 150 then
-                targetMS = math.min(targetMS, math.sqrt(2 * 0.75 * endDist))
+            elseif not nextSt and endDist < 150 then
+                targetMS = math.min(targetMS, math.sqrt(2 * 0.65 * math.max(0, endDist)))
             end
 
             -- Anti-stuck watchdog (also catches flat sideways bogey derailments where roll stays ~0-4 deg!):
@@ -2057,5 +2130,59 @@ end
 
             ApplyBogeyDrive(train, targetMS, (safeGap < 15 or (stoppingForRed and train.speed > 4.0)) and targetMS == 0)
         end
+    end
+
+    -- Broadcast lightweight AI traffic telemetry for MScoreboard Pro (Tab) every 1.0s
+    if now >= (MT._nextTabSync or 0) then
+        MT._nextTabSync = now + 1.0
+        local list = {}
+        for _, t in ipairs(MT.RealTrains) do
+            local head = t.wagons and t.wagons[1]
+            if IsValid(head) then
+                local spd = math.floor(head:GetVelocity():Length() * 0.01905 * 3.6 + 0.5)
+                local rIdx = t.routeIndex or 1
+                local prefix = "[" .. rIdx .. " путь] "
+                local loc = prefix .. "Перегон"
+                if (t.state == "stopping_at_station" or t.state == "boarding" or t.state == "announcing_depart" or t.state == "closing_doors" or t.state == "door_obstacle" or t.state == "door_check" or t.state == "departing") and t.currentStation then
+                    loc = prefix .. (t.currentStation.name or "Станция")
+                elseif t.state == "turnback" then
+                    loc = prefix .. "Оборот"
+                else
+                    local nextSt = MT.GetNextStation and MT.GetNextStation(t)
+                    local prevSt = nil
+                    if nextSt and t.route and t.route.stations then
+                        for si, st in ipairs(t.route.stations) do
+                            if st == nextSt and si > 1 then
+                                prevSt = t.route.stations[si - 1]
+                                break
+                            end
+                        end
+                    end
+                    if prevSt and nextSt then
+                        loc = prefix .. (prevSt.name or "?") .. " - " .. (nextSt.name or "?")
+                    elseif nextSt then
+                        loc = prefix .. (nextSt.name or "?")
+                    elseif t.currentStation then
+                        loc = prefix .. (t.currentStation.name or "Конечная")
+                    end
+                end
+                local modelName = t.class or "81-717"
+                if modelName == "gmod_subway_81-717_mvm" then modelName = "81-717"
+                elseif modelName == "gmod_subway_81-7401" then modelName = "81-740.1 Русич"
+                elseif modelName == "gmod_subway_81-7404" then modelName = "81-740.4 Русич"
+                else modelName = string.gsub(modelName, "^gmod_subway_", "") end
+                list[#list + 1] = {
+                    id = t.id or 0,
+                    r = rIdx,
+                    w = #(t.wagons or {}),
+                    m = modelName,
+                    s = spd,
+                    loc = loc,
+                    dm = head:GetNW2String("AIDriverModel", ""),
+                }
+            end
+        end
+        MT._hadTabData = (#list > 0)
+        BroadcastTabData(#list > 0 and util.TableToJSON(list) or "")
     end
 end

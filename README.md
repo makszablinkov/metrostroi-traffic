@@ -62,7 +62,10 @@
 | [`gm_metro_kalinin_v3`](https://steamcommunity.com/sharedfiles/filedetails/?id=2269381092) | Стабильно |
 | [`gm_metro_nekrasovskaya_line_v6`](https://steamcommunity.com/sharedfiles/filedetails/?id=2091799900) | Стабильно |
 | [`gm_metro_nsk_line_2_v6`](https://steamcommunity.com/sharedfiles/filedetails/?id=2033749116) | Стабильно *(v7 не работает)* |
+| [`gm_smr_1993`](https://steamcommunity.com/sharedfiles/filedetails/?id=2075107715) | Стабильно |
 | [`gm_metro_mosldl_v1`](https://steamcommunity.com/sharedfiles/filedetails/?id=2000470033) / `v1m` | Не рекомендуется |
+| [`gm_metro_tkl_v1`](https://steamcommunity.com/sharedfiles/filedetails/?id=3525274686) | Не рекомендуется |
+| [`gm_zamoscvorescya_line_do_orehovo`](https://steamcommunity.com/sharedfiles/filedetails/?id=3472975074) | Не рекомендуется |
 
 ---
 
